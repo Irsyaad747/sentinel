@@ -1,7 +1,6 @@
 
 use laravel::console::{Console, command};
 use laravel::model::create;
-use laravel::prelude::*;
 use laravel::hash::Password;
 
 use crate::models::User;
