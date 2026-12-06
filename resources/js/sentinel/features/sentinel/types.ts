@@ -1,0 +1,106 @@
+export type Severity = 'Critical' | 'High' | 'Medium' | 'Low' | 'Informational';
+export type EventCategory = 'Authentication' | 'Network' | 'Application' | 'System' | 'Access Control';
+export type EventOutcome = 'Allowed' | 'Denied' | 'Blocked' | 'Observed';
+export type AlertStatus = 'New' | 'Acknowledged' | 'Assigned' | 'Resolved';
+export type IncidentStatus = 'Open' | 'Investigating' | 'Contained' | 'Resolved';
+export type SourceStatus = 'Healthy' | 'Warning' | 'Offline';
+export type SourceType =
+    | 'Linux Server'
+    | 'Windows Server'
+    | 'Web Application'
+    | 'API Service'
+    | 'Other Authorized System';
+
+export interface SecurityEvent {
+    id: string;
+    timestamp: string;
+    severity: Severity;
+    eventType: string;
+    description: string;
+    category: EventCategory;
+    source: string;
+    sourceIp: string;
+    outcome: EventOutcome;
+    actor: string;
+    metadata: Record<string, string | number | boolean>;
+    rawPayload: Record<string, unknown>;
+}
+
+export interface DetectionRule {
+    id: string;
+    name: string;
+    description: string;
+    severity: Severity;
+    category: EventCategory;
+    logic: string;
+    enabled: boolean;
+    triggerCount: number;
+    lastTriggered: string;
+}
+
+export interface AlertRecord {
+    id: string;
+    title: string;
+    description: string;
+    ruleName: string;
+    severity: Severity;
+    source: string;
+    firstSeen: string;
+    lastSeen: string;
+    status: AlertStatus;
+    assignedAnalyst: string;
+    relatedEventId: string;
+    relatedIncidentId: string | null;
+}
+
+export interface IncidentActivity {
+    timestamp: string;
+    actor: string;
+    action: string;
+}
+
+export interface IncidentRecord {
+    id: string;
+    title: string;
+    summary: string;
+    severity: Severity;
+    status: IncidentStatus;
+    assignedAnalyst: string;
+    createdAt: string;
+    updatedAt: string;
+    relatedAlertIds: string[];
+    activities: IncidentActivity[];
+    notes: string[];
+    evidence: string[];
+}
+
+export interface MonitoredSource {
+    id: string;
+    name: string;
+    type: SourceType;
+    environment: 'Production' | 'Staging' | 'Development';
+    ipAddress: string;
+    status: SourceStatus;
+    lastEvent: string;
+    totalEvents: number;
+    tokenStatus: 'Active' | 'Revoked';
+    maskedToken: string;
+}
+
+export interface AuditEntry {
+    id: string;
+    timestamp: string;
+    actor: string;
+    action: string;
+    resource: string;
+    ipAddress: string;
+    summary: string;
+}
+
+export interface TrendPoint {
+    label: string;
+    events: number;
+    baseline: number;
+}
+
+export type TimeRange = '24h' | '7d' | '30d';
