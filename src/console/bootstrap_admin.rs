@@ -1,7 +1,6 @@
-
 use laravel::console::{Console, command};
-use laravel::model::create;
 use laravel::hash::Password;
+use laravel::model::create;
 
 use crate::models::User;
 
@@ -14,22 +13,15 @@ pub async fn bootstrap_admin(console: &mut Console) -> laravel::Result<()> {
 
     // Require a real interactive terminal.
     if !console.is_interactive() {
-        console.error(
-            "This command requires an interactive terminal."
-        );
+        console.error("This command requires an interactive terminal.");
         return Ok(());
     }
 
     // Never allow this bootstrap command to create another admin.
-    let admin_exists = User::query()
-        .filter(User::role.eq("admin"))
-        .exists()
-        .await?;
+    let admin_exists = User::query().filter(User::role.eq("admin")).exists().await?;
 
     if admin_exists {
-        console.error(
-            "An administrator already exists. Bootstrap denied."
-        );
+        console.error("An administrator already exists. Bootstrap denied.");
         return Ok(());
     }
 
@@ -77,15 +69,10 @@ pub async fn bootstrap_admin(console: &mut Console) -> laravel::Result<()> {
         .to_lowercase();
 
     // Prevent duplicate email accounts.
-    let email_exists = User::query()
-        .filter(User::email.eq(email.as_str()))
-        .exists()
-        .await?;
+    let email_exists = User::query().filter(User::email.eq(email.as_str())).exists().await?;
 
     if email_exists {
-        console.error(
-            "This email address is already registered."
-        );
+        console.error("This email address is already registered.");
         return Ok(());
     }
 

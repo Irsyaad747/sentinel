@@ -1,4 +1,3 @@
-
 use laravel::http::Request;
 use laravel::inertia::{self, Props, props};
 use serde_json::json;

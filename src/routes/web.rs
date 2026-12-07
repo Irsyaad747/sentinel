@@ -2,7 +2,7 @@ use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::http::middleware::PreventRequestForgery;
 use laravel::prelude::*;
 
-use crate::http::handlers::{auth, welcome};
+use crate::http::handlers::{auth, sentinel, welcome};
 
 pub fn routes(route: &mut Router) {
     // Guest-only routes
@@ -13,7 +13,21 @@ pub fn routes(route: &mut Router) {
 
     // Authenticated routes
     route.middleware(Authenticate).group(|route| {
+        // Overview
         route.get("/", welcome::show);
+
+        // Security Operations Center
+        route.get("/events", sentinel::events);
+        route.get("/rules", sentinel::rules);
+        route.get("/alerts", sentinel::alerts);
+        route.get("/incidents", sentinel::incidents);
+        route.get("/sources", sentinel::sources);
+        route.get("/audit", sentinel::audit);
+
+        // Administration
+        route.get("/settings", sentinel::settings);
+
+        // Logout
         route.post("/logout", auth::logout);
     });
 

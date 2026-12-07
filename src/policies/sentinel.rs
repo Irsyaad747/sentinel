@@ -1,4 +1,3 @@
-
 use laravel::auth::policy;
 
 use crate::models::User;

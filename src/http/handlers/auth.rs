@@ -1,9 +1,9 @@
 use laravel::auth::Auth;
 use laravel::hash::Password;
-use laravel::inertia::{self, props, Inertia, Page};
+use laravel::inertia::{self, Inertia, Page, props};
 use laravel::prelude::*;
 use laravel::rate_limit::{self, Limit};
-use laravel::validation::{invalid, ValidRequest};
+use laravel::validation::{ValidRequest, invalid};
 
 use crate::models::User;
 
@@ -32,17 +32,10 @@ pub async fn show_login() -> Page {
 
 // Process login
 
-pub async fn login(
-    auth: Auth<User>,
-    form: ValidRequest<Login>,
-) -> laravel::Result<Redirect> {
+pub async fn login(auth: Auth<User>, form: ValidRequest<Login>) -> laravel::Result<Redirect> {
     let limit = Limit::per_minute(5);
 
-    let key = format!(
-        "sentinel:login:{}|{}",
-        form.email.to_lowercase(),
-        form.request().ip()
-    );
+    let key = format!("sentinel:login:{}|{}", form.email.to_lowercase(), form.request().ip());
 
     rate_limit::check(&key, limit).await??;
 
@@ -59,9 +52,7 @@ pub async fn login(
         invalid!(email => "These credentials do not match our records.");
     }
 
-    auth.login(&user)
-        .remember(form.remember)
-        .await?;
+    auth.login(&user).remember(form.remember).await?;
 
     rate_limit::clear(&key).await?;
 
@@ -70,10 +61,7 @@ pub async fn login(
 
 // Logout
 
-pub async fn logout(
-    auth: Auth<User>,
-    inertia: Inertia,
-) -> laravel::Result<Redirect> {
+pub async fn logout(auth: Auth<User>, inertia: Inertia) -> laravel::Result<Redirect> {
     auth.logout().await?;
 
     inertia.clear_history();
