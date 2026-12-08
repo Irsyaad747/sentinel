@@ -1,6 +1,6 @@
 use laravel::testing::prelude::*;
 
 #[laravel::test]
-async fn the_welcome_page_renders(app: Application) {
-    app.get("/").await.assert_ok();
+async fn guests_are_redirected_to_login_from_dashboard(app: Application) {
+    app.get("/").await.assert_redirect_to("/login");
 }
