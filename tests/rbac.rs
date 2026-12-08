@@ -71,3 +71,102 @@ async fn rbac_inactive_admin_is_denied_access(app: Application) -> laravel::Resu
 
     Ok(())
 }
+
+#[laravel::test]
+async fn rbac_analyst_receives_expected_action_permissions(app: Application) -> laravel::Result<()> {
+    let analyst = create!(User::factory() {
+        role: "security_analyst"
+    })
+    .await?;
+
+    app.get("/")
+        .acting_as(&analyst)
+        .await
+        .assert_inertia()
+        .component("Sentinel/Overview")
+        .equals("auth.permissions.viewDashboard", true)
+        .equals("auth.permissions.manageRules", false)
+        .equals("auth.permissions.manageSources", false)
+        .equals("auth.permissions.triageAlerts", true)
+        .equals("auth.permissions.investigateIncidents", true)
+        .equals("auth.permissions.manageUsers", false)
+        .equals("auth.permissions.manageSettings", false);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn rbac_admin_receives_all_action_permissions(app: Application) -> laravel::Result<()> {
+    let admin = create!(User::factory() {
+        role: "admin"
+    })
+    .await?;
+
+    app.get("/")
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .component("Sentinel/Overview")
+        .equals("auth.permissions.manageRules", true)
+        .equals("auth.permissions.manageSources", true)
+        .equals("auth.permissions.triageAlerts", true)
+        .equals("auth.permissions.investigateIncidents", true)
+        .equals("auth.permissions.manageUsers", true)
+        .equals("auth.permissions.manageSettings", true);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn rbac_analyst_cannot_create_sources(app: Application) -> laravel::Result<()> {
+    let analyst = create!(User::factory() {
+        role: "security_analyst"
+    })
+    .await?;
+
+    app.post("/sources")
+        .form([
+            ("name", "Test Server"),
+            ("source_type", "Linux Server"),
+            ("environment", "Development"),
+            ("ip_address", "192.0.2.10"),
+        ])
+        .acting_as(&analyst)
+        .await
+        .assert_forbidden();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn rbac_admin_can_create_sources(app: Application) -> laravel::Result<()> {
+    let admin = create!(User::factory() {
+        role: "admin"
+    })
+    .await?;
+
+    app.post("/sources")
+        .form([
+            ("name", "Sentinel Test Server"),
+            ("source_type", "Linux Server"),
+            ("environment", "Development"),
+            ("ip_address", "192.0.2.10"),
+        ])
+        .acting_as(&admin)
+        .await
+        .assert_redirect_to("/sources");
+
+    app.assert_database_has(
+        "sources",
+        json!({
+            "created_by": admin.id,
+            "name": "Sentinel Test Server",
+            "source_type": "Linux Server",
+            "environment": "Development",
+            "ip_address": "192.0.2.10"
+        }),
+    )
+    .await;
+
+    Ok(())
+}

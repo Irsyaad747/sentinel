@@ -21,7 +21,12 @@ pub fn routes(route: &mut Router) {
         route.get("/rules", sentinel::rules);
         route.get("/alerts", sentinel::alerts);
         route.get("/incidents", sentinel::incidents);
+
+        // Security Sources
         route.get("/sources", sentinel::sources);
+        route.post("/sources", sentinel::create_source);
+
+        // Audit Logs
         route.get("/audit", sentinel::audit);
 
         // Administration
@@ -31,6 +36,7 @@ pub fn routes(route: &mut Router) {
         route.post("/logout", auth::logout);
     });
 
+    // Fallback
     route
         .fallback(async || laravel::abort(404))
         .without_middleware::<PreventRequestForgery>();
