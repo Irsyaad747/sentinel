@@ -1,0 +1,1 @@
+C:\Users\Intel\Desktop\folder\ affa\ProjectRust\sentinel\tools\sentinel-agent-simulator\target\debug\sentinel-agent-simulator.exe: C:\Users\Intel\Desktop\folder\ affa\ProjectRust\sentinel\tools\sentinel-agent-simulator\src\main.rs
