@@ -168,5 +168,15 @@ async fn rbac_admin_can_create_sources(app: Application) -> laravel::Result<()> 
     )
     .await;
 
+    app.assert_database_count("source_tokens", 1).await;
+    app.get("/sources")
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .component("Sentinel/Sources")
+        .has("sources")
+        .equals("sources.0.name", "Sentinel Test Server")
+        .equals("sources.0.tokenStatus", "Active");
+
     Ok(())
 }

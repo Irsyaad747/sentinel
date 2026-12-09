@@ -75,6 +75,9 @@ export interface IncidentRecord {
 }
 
 export interface MonitoredSource {
+    /** Numeric PostgreSQL ID used for protected source management routes. */
+    databaseId?: number;
+    /** Human-readable Sentinel source identifier, e.g. SRC-001. */
     id: string;
     name: string;
     type: SourceType;
@@ -83,7 +86,7 @@ export interface MonitoredSource {
     status: SourceStatus;
     lastEvent: string;
     totalEvents: number;
-    tokenStatus: 'Active' | 'Revoked';
+    tokenStatus: 'Active' | 'Revoked' | 'Missing';
     maskedToken: string;
 }
 

@@ -1,5 +1,6 @@
-import { useMemo, useState, type FormEvent } from 'react';
-import { CirclePlus, KeyRound, Server, ShieldCheck } from 'lucide-react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { router, useForm, usePage } from '@inertiajs/react';
+import { Check, CirclePlus, Copy, KeyRound, RefreshCw, Server, ShieldOff } from 'lucide-react';
 
 import { Button } from '../../ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../../ui/dialog';
@@ -8,7 +9,6 @@ import { Label } from '../../ui/label';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../ui/table';
 import { DetailSheet } from '../DetailSheet';
 import { DetailRow, EmptyState, FilterSelect, PageHeader, SearchInput, StatusBadge } from '../primitives';
-import { createDemoToken, useSentinelState, type NewSource } from '../../../features/sentinel/StateProvider';
 import { isDocumentationIp } from '../../../features/sentinel/ip';
 import { formatDateTime, formatNumber } from '../../../features/sentinel/format';
 import type { MonitoredSource, SourceType } from '../../../features/sentinel/types';
@@ -20,31 +20,64 @@ const sourceTypes: SourceType[] = [
     'API Service',
     'Other Authorized System',
 ];
+
 const environments: MonitoredSource['environment'][] = ['Production', 'Staging', 'Development'];
 
-function SourceForm({
-    source,
-    onSave,
-    onCancel,
-}: {
-    source: MonitoredSource | null;
-    onSave: (value: NewSource) => void;
-    onCancel: () => void;
-}) {
-    const [name, setName] = useState(source?.name ?? '');
-    const [type, setType] = useState<SourceType>(source?.type ?? 'Linux Server');
-    const [environment, setEnvironment] = useState<MonitoredSource['environment']>(source?.environment ?? 'Production');
-    const [ipAddress, setIpAddress] = useState(source?.ipAddress ?? '');
-    const [ipError, setIpError] = useState('');
+type SourceFormData = {
+    name: string;
+    source_type: SourceType;
+    environment: MonitoredSource['environment'];
+    ip_address: string;
+};
+
+interface SourcesPageProps {
+    [key: string]: unknown;
+    sources?: MonitoredSource[];
+    auth?: {
+        permissions?: {
+            manageSources?: boolean;
+        };
+    };
+}
+
+interface SourceFlashData {
+    source_token?: unknown;
+    source_token_source_id?: unknown;
+    source_token_title?: unknown;
+    source_token_warning?: unknown;
+    toast?: unknown;
+}
+
+function SourceForm({ onCancel }: { onCancel: () => void }) {
+    const form = useForm<SourceFormData>({
+        name: '',
+        source_type: 'Linux Server',
+        environment: 'Production',
+        ip_address: '',
+    });
 
     const submit = (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
-        if (!name.trim()) return;
-        if (!isDocumentationIp(ipAddress)) {
-            setIpError('Use a documentation-only IPv4 address such as 192.0.2.10.');
+
+        if (!form.data.name.trim()) {
+            form.setError('name', 'Source name is required.');
             return;
         }
-        onSave({ name: name.trim(), type, environment, ipAddress: ipAddress.trim() });
+
+        if (!isDocumentationIp(form.data.ip_address)) {
+            form.setError('ip_address', 'Use a documentation-only IPv4 address such as 192.0.2.10.');
+            return;
+        }
+
+        form.transform((data) => ({
+            ...data,
+            name: data.name.trim(),
+            ip_address: data.ip_address.trim(),
+        }));
+
+        form.post('/sources', {
+            preserveScroll: true,
+        });
     };
 
     return (
@@ -54,78 +87,124 @@ function SourceForm({
                     <Label htmlFor="source-name">Source name</Label>
                     <Input
                         id="source-name"
-                        value={name}
-                        onChange={(event) => setName(event.target.value)}
+                        value={form.data.name}
+                        onChange={(event) => form.setData('name', event.target.value)}
+                        aria-invalid={Boolean(form.errors.name)}
                         required
                         placeholder="e.g. edge-gateway-02"
                     />
+                    {form.errors.name ? (
+                        <p role="alert" className="text-xs text-severity-critical">
+                            {form.errors.name}
+                        </p>
+                    ) : null}
                 </div>
                 <div className="space-y-2">
                     <p className="text-sm font-medium">Source type</p>
                     <FilterSelect
-                        value={type}
-                        onValueChange={(value) => setType(value as SourceType)}
+                        value={form.data.source_type}
+                        onValueChange={(value) => form.setData('source_type', value as SourceType)}
                         options={sourceTypes.map((item) => ({ value: item, label: item }))}
                         placeholder="Source type"
                         ariaLabel="Source type"
                         className="w-full"
                     />
+                    {form.errors.source_type ? (
+                        <p role="alert" className="text-xs text-severity-critical">
+                            {form.errors.source_type}
+                        </p>
+                    ) : null}
                 </div>
                 <div className="space-y-2">
                     <p className="text-sm font-medium">Environment</p>
                     <FilterSelect
-                        value={environment}
-                        onValueChange={(value) => setEnvironment(value as MonitoredSource['environment'])}
+                        value={form.data.environment}
+                        onValueChange={(value) => form.setData('environment', value as MonitoredSource['environment'])}
                         options={environments.map((item) => ({ value: item, label: item }))}
                         placeholder="Environment"
                         ariaLabel="Source environment"
                         className="w-full"
                     />
+                    {form.errors.environment ? (
+                        <p role="alert" className="text-xs text-severity-critical">
+                            {form.errors.environment}
+                        </p>
+                    ) : null}
                 </div>
                 <div className="space-y-2 sm:col-span-2">
                     <Label htmlFor="source-ip">Documentation-only IP address</Label>
                     <Input
                         id="source-ip"
-                        value={ipAddress}
+                        value={form.data.ip_address}
                         onChange={(event) => {
-                            setIpAddress(event.target.value);
-                            setIpError('');
+                            form.setData('ip_address', event.target.value);
+                            form.clearErrors('ip_address');
                         }}
                         placeholder="192.0.2.10"
-                        aria-invalid={Boolean(ipError)}
+                        aria-invalid={Boolean(form.errors.ip_address)}
+                        required
                     />
-                    {ipError ? (
+                    {form.errors.ip_address ? (
                         <p role="alert" className="text-xs text-severity-critical">
-                            {ipError}
+                            {form.errors.ip_address}
                         </p>
                     ) : (
                         <p className="text-[10px] text-muted-foreground">
-                            Only reserved example addresses are accepted in this demo.
+                            Only reserved example addresses are accepted in this demo environment.
                         </p>
                     )}
                 </div>
             </div>
             <DialogFooter>
-                <Button type="button" variant="outline" onClick={onCancel}>
+                <Button type="button" variant="outline" onClick={onCancel} disabled={form.processing}>
                     Cancel
                 </Button>
-                <Button type="submit">{source ? 'Save changes' : 'Register source'}</Button>
+                <Button type="submit" disabled={form.processing}>
+                    {form.processing ? 'Registering…' : 'Register source'}
+                </Button>
             </DialogFooter>
         </form>
     );
 }
 
 export function Sources() {
-    const { sources, addSource, updateSource } = useSentinelState();
+    const page = usePage<SourcesPageProps>();
+    const sources = page.props.sources ?? [];
+    const canManageSources = page.props.auth?.permissions?.manageSources === true;
+    const flash = page.flash as unknown as SourceFlashData;
+    const flashToken = typeof flash?.source_token === 'string' ? flash.source_token : '';
+    const flashSourceId = typeof flash?.source_token_source_id === 'string' ? flash.source_token_source_id : '';
+    const flashTokenTitle =
+        typeof flash?.source_token_title === 'string' ? flash.source_token_title : 'One-time source token';
+    const flashTokenWarning =
+        typeof flash?.source_token_warning === 'string'
+            ? flash.source_token_warning
+            : 'This secret is displayed only once. Copy it now and store it securely.';
+    const flashToast = typeof flash?.toast === 'string' ? flash.toast : '';
+
     const [query, setQuery] = useState('');
     const [status, setStatus] = useState('all');
     const [type, setType] = useState('all');
     const [dialogOpen, setDialogOpen] = useState(false);
-    const [editing, setEditing] = useState<MonitoredSource | null>(null);
     const [createdToken, setCreatedToken] = useState('');
     const [tokenSourceId, setTokenSourceId] = useState('');
+    const [copied, setCopied] = useState(false);
+    const [copyError, setCopyError] = useState('');
     const [selectedId, setSelectedId] = useState<string | null>(null);
+    const [revokeDialogOpen, setRevokeDialogOpen] = useState(false);
+    const [actionProcessing, setActionProcessing] = useState(false);
+    const [actionError, setActionError] = useState('');
     const selected = sources.find((source) => source.id === selectedId) ?? null;
+
+    useEffect(() => {
+        if (!flashToken) return;
+
+        setCreatedToken(flashToken);
+        setTokenSourceId(flashSourceId);
+        setCopied(false);
+        setCopyError('');
+        setDialogOpen(true);
+    }, [flashToken, flashSourceId]);
 
     const visibleSources = useMemo(() => {
         const term = query.trim().toLowerCase();
@@ -142,24 +221,50 @@ export function Sources() {
 
     const closeForm = () => {
         setDialogOpen(false);
-        setEditing(null);
         setCreatedToken('');
+        setTokenSourceId('');
+        setCopied(false);
+        setCopyError('');
     };
-    const handleSave = (value: NewSource) => {
-        if (editing) {
-            updateSource(editing.id, value);
-            closeForm();
-            return;
+
+    const copyToken = async () => {
+        try {
+            await navigator.clipboard.writeText(createdToken);
+            setCopied(true);
+            setCopyError('');
+        } catch {
+            setCopied(false);
+            setCopyError('Clipboard access was blocked. Select and copy the token manually.');
         }
-        const created = addSource(value);
-        setTokenSourceId(created.source.id);
-        setCreatedToken(created.token);
     };
-    const rotateToken = (source: MonitoredSource) => {
-        const token = createDemoToken();
-        updateSource(source.id, { tokenStatus: 'Active', maskedToken: `demo_••••••••${token.slice(-4)}` });
-        setTokenSourceId(source.id);
-        setCreatedToken(token);
+
+    const rotateToken = () => {
+        if (!selected || typeof selected.databaseId !== 'number' || !canManageSources || actionProcessing) return;
+
+        setActionError('');
+        router.post(
+            `/sources/${selected.databaseId}/tokens`,
+            {},
+            {
+                preserveScroll: true,
+                onStart: () => setActionProcessing(true),
+                onFinish: () => setActionProcessing(false),
+                onError: () => setActionError('Token rotation failed. Check your access and try again.'),
+            },
+        );
+    };
+
+    const revokeToken = () => {
+        if (!selected || typeof selected.databaseId !== 'number' || !canManageSources || actionProcessing) return;
+
+        setRevokeDialogOpen(false);
+        setActionError('');
+        router.delete(`/sources/${selected.databaseId}/tokens`, {
+            preserveScroll: true,
+            onStart: () => setActionProcessing(true),
+            onFinish: () => setActionProcessing(false),
+            onError: () => setActionError('Token revocation failed. Check your access and try again.'),
+        });
     };
 
     return (
@@ -168,18 +273,28 @@ export function Sources() {
                 title="Monitored sources"
                 description="Review the status and event flow of authorized infrastructure and applications."
                 actions={
-                    <Button
-                        onClick={() => {
-                            setEditing(null);
-                            setCreatedToken('');
-                            setDialogOpen(true);
-                        }}
-                    >
-                        <CirclePlus className="size-4" />
-                        Register source
-                    </Button>
+                    canManageSources ? (
+                        <Button
+                            onClick={() => {
+                                setCreatedToken('');
+                                setTokenSourceId('');
+                                setDialogOpen(true);
+                            }}
+                        >
+                            <CirclePlus className="size-4" />
+                            Register source
+                        </Button>
+                    ) : null
                 }
             />
+            {flashToast && !flashToken ? (
+                <div
+                    role="status"
+                    className="mb-4 rounded-sm border border-border bg-card px-3 py-2 text-xs text-muted-foreground"
+                >
+                    {flashToast}
+                </div>
+            ) : null}
             <div className="mb-4 grid grid-cols-2 gap-3 xl:grid-cols-4">
                 <div className="rounded-sm border border-border bg-card p-3">
                     <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Registered</p>
@@ -305,8 +420,12 @@ export function Sources() {
                     </div>
                 ) : (
                     <EmptyState
-                        title="No sources match this view"
-                        description="Try a different search or health filter, or register a demonstration source."
+                        title="No sources registered"
+                        description={
+                            canManageSources
+                                ? 'Register an authorized source to begin monitoring its event flow.'
+                                : 'No monitored sources are available yet.'
+                        }
                     />
                 )}
             </div>
@@ -321,21 +440,32 @@ export function Sources() {
                     {createdToken ? (
                         <>
                             <DialogHeader>
-                                <DialogTitle>Demo token created</DialogTitle>
-                                <DialogDescription>
-                                    This fictional credential is shown once in this creation flow.
-                                </DialogDescription>
+                                <DialogTitle>{flashTokenTitle}</DialogTitle>
+                                <DialogDescription>{flashTokenWarning}</DialogDescription>
                             </DialogHeader>
                             <div className="space-y-3 rounded-sm border border-border bg-muted/30 p-4">
                                 <p className="text-xs font-medium">
-                                    {sources.find((source) => source.id === tokenSourceId)?.name ?? 'Source'} ·
-                                    demonstration token
+                                    {sources.find((source) => source.id === tokenSourceId)?.name ??
+                                        tokenSourceId ??
+                                        'New source'}
                                 </p>
                                 <code className="block break-all rounded-sm bg-background p-3 font-mono text-xs">
                                     {createdToken}
                                 </code>
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <Button type="button" size="sm" onClick={() => void copyToken()}>
+                                        {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
+                                        {copied ? 'Copied' : 'Copy token'}
+                                    </Button>
+                                    {copyError ? (
+                                        <p role="alert" className="text-xs text-severity-critical">
+                                            {copyError}
+                                        </p>
+                                    ) : null}
+                                </div>
                                 <p className="text-[10px] text-muted-foreground">
-                                    Save it now if needed. The source list stores only a masked value.
+                                    The database stores only the token identifier and SHA-256 digest. The plaintext
+                                    cannot be retrieved later.
                                 </p>
                             </div>
                             <DialogFooter>
@@ -345,17 +475,12 @@ export function Sources() {
                     ) : (
                         <>
                             <DialogHeader>
-                                <DialogTitle>{editing ? 'Edit source' : 'Register a source'}</DialogTitle>
+                                <DialogTitle>Register a source</DialogTitle>
                                 <DialogDescription>
-                                    All records and credentials created here are fictional demo data.
+                                    Register infrastructure or an application that you are authorized to monitor.
                                 </DialogDescription>
                             </DialogHeader>
-                            <SourceForm
-                                key={editing?.id ?? 'new-source'}
-                                source={editing}
-                                onSave={handleSave}
-                                onCancel={closeForm}
-                            />
+                            <SourceForm onCancel={closeForm} />
                         </>
                     )}
                 </DialogContent>
@@ -363,10 +488,7 @@ export function Sources() {
             <DetailSheet
                 open={selected !== null}
                 onOpenChange={(open) => {
-                    if (!open) {
-                        setSelectedId(null);
-                        setCreatedToken('');
-                    }
+                    if (!open) setSelectedId(null);
                 }}
                 title={selected?.name ?? 'Source details'}
                 description={selected ? `${selected.id} · ${selected.type}` : 'Source configuration'}
@@ -391,49 +513,79 @@ export function Sources() {
                                 <span className="font-mono text-xs">{selected.maskedToken}</span>
                             </DetailRow>
                         </dl>
-                        {createdToken && tokenSourceId === selected.id ? (
-                            <div className="space-y-2 rounded-sm border border-border bg-muted/30 p-3">
-                                <p className="text-xs font-medium">One-time demo token</p>
-                                <code className="block break-all font-mono text-xs">{createdToken}</code>
-                                <p className="text-[10px] text-muted-foreground">
-                                    This token will disappear when the panel closes.
-                                </p>
+                        <div className="rounded-sm border border-border bg-muted/30 p-3">
+                            <div className="flex items-center gap-2 text-xs font-medium">
+                                <KeyRound className="size-3.5 text-muted-foreground" />
+                                Credential controls
                             </div>
-                        ) : null}
-                        <div className="flex flex-wrap gap-2">
-                            <Button
-                                variant="outline"
-                                onClick={() => {
-                                    setEditing(selected);
-                                    setSelectedId(null);
-                                    setDialogOpen(true);
-                                }}
-                            >
-                                <ShieldCheck className="size-4" />
-                                Edit source
-                            </Button>
-                            <Button variant="outline" onClick={() => rotateToken(selected)}>
-                                <KeyRound className="size-4" />
-                                Generate demo token
-                            </Button>
-                            {selected.tokenStatus === 'Active' ? (
-                                <Button
-                                    variant="destructive"
-                                    onClick={() => {
-                                        updateSource(selected.id, {
-                                            tokenStatus: 'Revoked',
-                                            maskedToken: 'demo_••••••••revoked',
-                                        });
-                                        setCreatedToken('');
-                                    }}
-                                >
-                                    Revoke token
-                                </Button>
+                            <p className="mt-1 text-[10px] leading-relaxed text-muted-foreground">
+                                Rotate a credential to replace the current token. Revocation immediately disables all
+                                active tokens for this source.
+                            </p>
+                            {canManageSources ? (
+                                <div className="mt-3 flex flex-wrap gap-2">
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={rotateToken}
+                                        disabled={actionProcessing || typeof selected.databaseId !== 'number'}
+                                    >
+                                        <RefreshCw className="size-3.5" />
+                                        {actionProcessing
+                                            ? 'Processing…'
+                                            : selected.tokenStatus === 'Active'
+                                              ? 'Rotate token'
+                                              : 'Issue token'}
+                                    </Button>
+                                    {selected.tokenStatus === 'Active' ? (
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="destructive"
+                                            onClick={() => setRevokeDialogOpen(true)}
+                                            disabled={actionProcessing || typeof selected.databaseId !== 'number'}
+                                        >
+                                            <ShieldOff className="size-3.5" />
+                                            Revoke token
+                                        </Button>
+                                    ) : null}
+                                </div>
+                            ) : null}
+                            {actionError ? (
+                                <p role="alert" className="mt-2 text-xs text-severity-critical">
+                                    {actionError}
+                                </p>
                             ) : null}
                         </div>
                     </div>
                 ) : null}
             </DetailSheet>
+            <Dialog open={revokeDialogOpen} onOpenChange={setRevokeDialogOpen}>
+                <DialogContent className="sm:max-w-md">
+                    <DialogHeader>
+                        <DialogTitle>Revoke source token?</DialogTitle>
+                        <DialogDescription>
+                            This will immediately revoke all active tokens for {selected?.name ?? 'this source'}. The
+                            source will remain registered, but agents using revoked credentials will no longer be able
+                            to authenticate.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <DialogFooter>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            onClick={() => setRevokeDialogOpen(false)}
+                            disabled={actionProcessing}
+                        >
+                            Cancel
+                        </Button>
+                        <Button type="button" variant="destructive" onClick={revokeToken} disabled={actionProcessing}>
+                            {actionProcessing ? 'Revoking…' : 'Revoke token'}
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
         </>
     );
 }

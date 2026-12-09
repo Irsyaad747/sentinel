@@ -56,7 +56,78 @@ pub async fn incidents(user: Authenticated<User>) -> laravel::Result<Page> {
 pub async fn sources(user: Authenticated<User>) -> laravel::Result<Page> {
     user.authorize(SentinelPolicy::view_sources, ()).await?;
 
-    Ok(inertia::render("Sentinel/Sources", props! {}))
+    let rows = db::query!(
+        "SELECT
+            s.id,
+            s.name,
+            s.source_type,
+            s.environment,
+            s.ip_address,
+            s.total_events,
+            COALESCE(
+                to_char(s.last_seen_at, 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'),
+                'Never'
+            ) AS last_event,
+            CASE
+                WHEN s.is_active = FALSE OR s.last_seen_at IS NULL THEN 'Offline'
+                WHEN s.last_seen_at >= CURRENT_TIMESTAMP - INTERVAL '5 minutes' THEN 'Healthy'
+                WHEN s.last_seen_at >= CURRENT_TIMESTAMP - INTERVAL '1 hour' THEN 'Warning'
+                ELSE 'Offline'
+            END AS connection_status,
+            latest.token_id,
+            CASE
+                WHEN latest.token_id IS NULL THEN 'Missing'
+                WHEN latest.revoked_at IS NULL THEN 'Active'
+                ELSE 'Revoked'
+            END AS token_status
+        FROM sources AS s
+        LEFT JOIN LATERAL (
+            SELECT token_id, revoked_at
+            FROM source_tokens
+            WHERE source_id = s.id
+            ORDER BY id DESC
+            LIMIT 1
+        ) AS latest ON TRUE
+        ORDER BY s.created_at DESC, s.id DESC
+        LIMIT 250"
+    )
+    .select()
+    .await?;
+
+    let mut sources = Vec::with_capacity(rows.len());
+
+    for row in rows {
+        let id: i64 = row.try_get("id")?;
+        let name: String = row.try_get("name")?;
+        let source_type: String = row.try_get("source_type")?;
+        let environment: String = row.try_get("environment")?;
+        let ip_address: String = row.try_get("ip_address")?;
+        let total_events: i64 = row.try_get("total_events")?;
+        let last_event: String = row.try_get("last_event")?;
+        let connection_status: String = row.try_get("connection_status")?;
+        let token_status: String = row.try_get("token_status")?;
+        let token_id: Option<String> = row.try_get("token_id")?;
+
+        let masked_token = token_id
+            .map(|value| format!("snt_{}••••", value.chars().take(8).collect::<String>()))
+            .unwrap_or_else(|| "Not issued".to_owned());
+
+        sources.push(serde_json::json!({
+            "databaseId": id,
+            "id": format!("SRC-{id:03}"),
+            "name": name,
+            "type": source_type,
+            "environment": environment,
+            "ipAddress": ip_address,
+            "status": connection_status,
+            "lastEvent": last_event,
+            "totalEvents": total_events,
+            "tokenStatus": token_status,
+            "maskedToken": masked_token,
+        }));
+    }
+
+    Ok(inertia::render("Sentinel/Sources", props! { sources => sources }))
 }
 
 // =========================================================
@@ -185,7 +256,7 @@ pub async fn create_source(
     // 7. Save source and token atomically
     // -----------------------------------------------------
 
-    db::transaction(async |tx| {
+    let source_id: i64 = db::transaction(async |tx| {
         // Create source and retrieve its ID.
         let source_id: i64 = db::query!(
             tx,
@@ -240,7 +311,7 @@ pub async fn create_source(
         .insert()
         .await?;
 
-        Ok(())
+        Ok(source_id)
     })
     .await?;
 
@@ -248,6 +319,8 @@ pub async fn create_source(
     // 8. Flash plaintext token for one-time display
     // -----------------------------------------------------
 
+    inertia::flash("source_token_source_id", format!("SRC-{source_id:03}"))?;
+    inertia::flash("source_token_title", "Source registered — copy your token")?;
     inertia::flash("source_token", &generated.plaintext)?;
 
     inertia::flash(

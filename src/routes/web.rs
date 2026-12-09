@@ -2,7 +2,7 @@ use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::http::middleware::PreventRequestForgery;
 use laravel::prelude::*;
 
-use crate::http::handlers::{auth, sentinel, welcome};
+use crate::http::handlers::{auth, sentinel, source_tokens, welcome};
 
 pub fn routes(route: &mut Router) {
     // Guest-only routes
@@ -25,6 +25,11 @@ pub fn routes(route: &mut Router) {
         // Security Sources
         route.get("/sources", sentinel::sources);
         route.post("/sources", sentinel::create_source);
+
+        // Source Token Management
+        route.post("/sources/{source}/tokens", source_tokens::store);
+
+        route.delete("/sources/{source}/tokens", source_tokens::destroy);
 
         // Audit Logs
         route.get("/audit", sentinel::audit);
