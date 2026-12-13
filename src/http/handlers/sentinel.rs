@@ -3,7 +3,9 @@ use std::net::Ipv4Addr;
 use laravel::db;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
+use laravel::time::Timestamp;
 use laravel::validation::invalid;
+use serde::Serialize;
 
 use crate::actions::source_tokens::generate_source_token;
 use crate::models::{Source, User};
@@ -13,10 +15,237 @@ use crate::policies::SentinelPolicy;
 // SECURITY EVENTS
 // =========================================================
 
-pub async fn events(user: Authenticated<User>) -> laravel::Result<Page> {
+#[derive(Serialize)]
+#[laravel::query]
+pub struct EventFilters {
+    pub q: Option<String>,
+    pub severity: Option<String>,
+    pub source_id: Option<i64>,
+    pub event_type: Option<String>,
+    pub from: Option<String>,
+    pub to: Option<String>,
+    pub sort: Option<String>,
+    pub direction: Option<String>,
+}
+
+#[derive(db::FromRow, Serialize)]
+pub struct EventRow {
+    pub id: i64,
+    pub source_id: i64,
+    pub source_name: String,
+    pub event_id: String,
+    pub event_type: String,
+    pub severity: String,
+    pub message: String,
+    pub received_at: Timestamp,
+}
+
+#[derive(db::FromRow, Serialize)]
+pub struct EventDetail {
+    pub id: i64,
+    pub source_id: i64,
+    pub source_name: String,
+    pub event_id: String,
+    pub event_type: String,
+    pub severity: String,
+    pub message: String,
+    pub payload: Option<serde_json::Value>,
+    pub received_at: Timestamp,
+}
+
+#[derive(db::FromRow, Serialize)]
+pub struct EventSourceOption {
+    pub id: i64,
+    pub name: String,
+}
+
+pub async fn events(user: Authenticated<User>, Query(mut filters): Query<EventFilters>) -> laravel::Result<Page> {
     user.authorize(SentinelPolicy::view_events, ()).await?;
 
-    Ok(inertia::render("Sentinel/Events", props! {}))
+    if let Some(severity) = filters.severity.as_deref() {
+        if !matches!(severity, "Critical" | "High" | "Medium" | "Low" | "Informational") {
+            filters.severity = None;
+        }
+    }
+
+    filters.q = filters
+        .q
+        .map(|value| value.trim().chars().take(120).collect())
+        .filter(|value: &String| !value.is_empty());
+    filters.event_type = filters
+        .event_type
+        .map(|value| value.trim().chars().take(120).collect())
+        .filter(|value: &String| !value.is_empty());
+
+    // Only accept ISO calendar dates; the database cast additionally verifies
+    // that the date exists before it can affect the query.
+    filters.from = filters.from.filter(|value| is_iso_date(value));
+    filters.to = filters.to.filter(|value| is_iso_date(value));
+
+    filters.sort = Some(
+        match filters.sort.as_deref() {
+            Some("severity") => "severity",
+            Some("event_type") => "event_type",
+            Some("source") => "source",
+            _ => "received_at",
+        }
+        .to_owned(),
+    );
+    filters.direction = Some(
+        if filters.direction.as_deref() == Some("asc") {
+            "asc"
+        } else {
+            "desc"
+        }
+        .to_owned(),
+    );
+    let sort_column = match filters.sort.as_deref() {
+        Some("severity") => "e.severity",
+        Some("event_type") => "e.event_type",
+        Some("source") => "s.name",
+        _ => "e.received_at",
+    };
+    let sort_direction = filters.direction.as_deref() == Some("asc");
+
+    let mut query = db::table("security_events as e")
+        .join("sources as s", db::col("s.id").eq(db::col("e.source_id")))
+        .select([
+            "e.id",
+            "e.source_id",
+            "s.name as source_name",
+            "e.event_id",
+            "e.event_type",
+            "e.severity",
+            "e.message",
+            "e.received_at",
+        ])
+        .filter(filters.severity.as_deref().map(|value| db::col("e.severity").eq(value)))
+        .filter(filters.source_id.map(|value| db::col("e.source_id").eq(value)))
+        .filter(
+            filters
+                .event_type
+                .as_deref()
+                .map(|value| db::col("e.event_type").eq(value)),
+        )
+        .when_some(filters.from.as_deref(), |query, value| {
+            query.filter(db::raw!("e.received_at >= {value}::date"))
+        })
+        .when_some(filters.to.as_deref(), |query, value| {
+            query.filter(db::raw!("e.received_at < ({value}::date + INTERVAL '1 day')"))
+        });
+
+    if let Some(term) = filters.q.as_deref() {
+        query = query.filter(db::raw!(
+            "(e.event_id ILIKE '%' || {term} || '%' OR e.event_type ILIKE '%' || {term} || '%' OR e.message ILIKE '%' || {term} || '%' OR s.name ILIKE '%' || {term} || '%')"
+        ));
+    }
+
+    query = if sort_direction {
+        query.order_by(db::col(sort_column).asc())
+    } else {
+        query.order_by(db::col(sort_column).desc())
+    };
+    let events = query
+        .order_by(db::col("e.id").desc())
+        .paginate::<EventRow>(25)
+        .await?
+        .with_query_string();
+
+    let sources: Vec<EventSourceOption> = db::table("sources")
+        .select(["id", "name"])
+        .order_by("name")
+        .get()
+        .await?;
+    let mut event_types: Vec<String> = db::table("security_events")
+        .distinct()
+        .order_by("event_type")
+        .limit(100)
+        .pluck("event_type")
+        .await?;
+    if let Some(event_type) = filters.event_type.as_ref() {
+        if !event_types.contains(event_type) {
+            event_types.push(event_type.clone());
+            event_types.sort();
+        }
+    }
+
+    Ok(inertia::render(
+        "Sentinel/Events",
+        props! { events, sources, event_types, filters },
+    ))
+}
+
+pub async fn show_event(
+    Params(event_id): Params<i64>,
+    Authenticated(user): Authenticated<User>,
+) -> laravel::Result<Json<EventDetail>> {
+    user.authorize(SentinelPolicy::view_events, ()).await?;
+
+    let event: EventDetail = db::table("security_events as e")
+        .join("sources as s", db::col("s.id").eq(db::col("e.source_id")))
+        .select([
+            "e.id",
+            "e.source_id",
+            "s.name as source_name",
+            "e.event_id",
+            "e.event_type",
+            "e.severity",
+            "e.message",
+            "e.payload",
+            "e.received_at",
+        ])
+        .filter(db::col("e.id").eq(event_id))
+        .first()
+        .await?
+        .or_abort(404)?;
+
+    Ok(Json(event))
+}
+
+fn is_iso_date(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if !(bytes.len() == 10
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes
+            .iter()
+            .enumerate()
+            .all(|(index, byte)| index == 4 || index == 7 || byte.is_ascii_digit()))
+    {
+        return false;
+    }
+
+    let year = value[..4].parse::<u32>().ok();
+    let month = value[5..7].parse::<u32>().ok();
+    let day = value[8..].parse::<u32>().ok();
+    let (Some(year), Some(month), Some(day)) = (year, month, day) else {
+        return false;
+    };
+    let leap_year = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days_in_month = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap_year => 29,
+        2 => 28,
+        _ => return false,
+    };
+
+    day >= 1 && day <= days_in_month
+}
+
+#[cfg(test)]
+mod event_filter_tests {
+    use super::is_iso_date;
+
+    #[test]
+    fn accepts_valid_calendar_dates_and_rejects_invalid_dates() {
+        assert!(is_iso_date("2024-02-29"));
+        assert!(is_iso_date("2026-12-12"));
+        assert!(!is_iso_date("2025-02-29"));
+        assert!(!is_iso_date("2026-13-01"));
+        assert!(!is_iso_date("2026-04-31"));
+        assert!(!is_iso_date("12/12/2026"));
+    }
 }
 
 // =========================================================

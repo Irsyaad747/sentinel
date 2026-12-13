@@ -18,6 +18,7 @@ pub fn routes(route: &mut Router) {
 
         // Security Operations Center
         route.get("/events", sentinel::events);
+        route.get("/events/{event}", sentinel::show_event);
         route.get("/rules", sentinel::rules);
         route.get("/alerts", sentinel::alerts);
         route.get("/incidents", sentinel::incidents);

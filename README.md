@@ -1,34 +1,43 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# Sentinel
 
-## About Laravel
+Sentinel is a defensive security monitoring application for collecting and investigating events from systems that the operator owns or is explicitly authorized to monitor.
 
-Laravel for Rust is a full-stack web framework built for ambitious applications. We believe building software should be a productive, rewarding experience from day one. Laravel gives you everything you need out of the box by handling the foundational pieces of modern web development, such as:
+## Stack
 
-- [Simple, fast routing engine](https://laravel.com/rust/docs/routing).
-- Modern frontends in React or Vue with [Inertia](https://laravel.com/rust/docs/inertia).
-- Expressive [request validation](https://laravel.com/rust/docs/validation).
-- Multiple back-ends for [session](https://laravel.com/rust/docs/session) and [cache](https://laravel.com/rust/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/rust/docs/models).
-- Database agnostic [schema migrations](https://laravel.com/rust/docs/migrations).
-- [Robust background job processing](https://laravel.com/rust/docs/queues).
-- [Concurrent task management](https://laravel.com/rust/docs/tasks).
-- [Durable, fault-tolerant workflows](https://laravel.com/rust/docs/workflows).
-- [Real-time event broadcasting](https://laravel.com/rust/docs/broadcasting).
+- Rust with Laravel Rust 0.2
+- PostgreSQL (permanent database choice)
+- React, TypeScript, Inertia, and Tailwind CSS
+- Laravel Rust queues (configured; event-processing workflow is planned)
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+## Current implementation
 
-## Learning Laravel
+- Login/logout and server-side Administrator/Security Analyst authorization.
+- Registered sources with hashed, revocable, one-time-displayed API tokens.
+- `POST /api/v1/events` ingestion with validation, token checks, rate limiting, payload limits, and per-source deduplication.
+- PostgreSQL-backed Event Explorer with search, severity/source/type/date filters, sorting, pagination, and event payload details.
+- Authenticated `GET /events/{id}` serves payload details on demand instead of shipping raw payloads in every list response.
+- Source listing and source health summary.
 
-Laravel for Rust has extensive and thorough [documentation](https://laravel.com/rust/docs), making it a breeze to get started with the framework. If you're new to Laravel for Rust, start with the [installation guide](https://laravel.com/rust/docs/installation).
+Detection rules, persisted alerts, incidents, audit history, and full dashboard aggregation are not yet implemented. See [SENTINEL_PROJECT.md](SENTINEL_PROJECT.md) for architecture, security decisions, and the development checklist.
 
-## Code of Conduct
+## Development
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+Configure `DATABASE_URL` for a PostgreSQL database and set `DB_CONNECTION=postgres`. Never commit `.env` or real credentials. The checked-in `.env.example` is the safe configuration template.
 
-## Security Vulnerabilities
+```powershell
+cargo run
+npm run dev
+```
 
-Please review [our security policy](https://github.com/laravel/rust/security/policy) on how to report security vulnerabilities.
+## Verification
 
-## License
+```powershell
+cargo fmt --all -- --check
+cargo check
+cargo test
+npm run types:check
+npm run check
+npm run build
+```
 
-Laravel for Rust is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+The tests require the PostgreSQL test database configured by the project. Do not point test commands at production data.
