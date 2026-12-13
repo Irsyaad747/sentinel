@@ -1,362 +1,385 @@
-import { Link, router } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Download } from 'lucide-react';
+import { router, usePage } from '@inertiajs/react';
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, CircleX, Download, Search } from 'lucide-react';
 
 import { Button } from '../../ui/button';
+import { Input } from '../../ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../ui/table';
 import { DetailSheet } from '../DetailSheet';
-import { DetailRow, EmptyState, FilterSelect, PageHeader, SearchInput, SeverityBadge } from '../primitives';
-import type { Severity } from '../../../features/sentinel/types';
+import { DetailRow, EmptyState, FilterSelect, PageHeader, SeverityBadge, StatusBadge } from '../primitives';
+import { formatDateTime } from '../../../features/sentinel/format';
+import type { SecurityEvent, Severity } from '../../../features/sentinel/types';
 
-type EventRecord = {
-    id: number;
-    source_id: number;
-    source_name: string;
-    event_id: string;
-    event_type: string;
-    severity: Severity;
-    message: string;
-    received_at: string;
+type Filters = {
+    search: string;
+    severity: string;
+    sourceId: string;
+    eventType: string;
+    category: string;
+    from: string;
+    to: string;
+    page: number;
+    sort: string;
+    direction: string;
 };
-type EventDetail = EventRecord & { payload: Record<string, unknown> | null };
-type PageLink = { url: string | null; label: string; active: boolean };
-type Props = {
-    events?: { data: EventRecord[]; total: number; current_page: number; last_page: number; links: PageLink[] };
-    sources?: { id: number; name: string }[];
-    event_types?: string[];
-    filters?: {
-        q?: string;
-        severity?: string;
-        source_id?: number;
-        event_type?: string;
-        from?: string;
-        to?: string;
-        sort?: string;
-        direction?: string;
-    };
+type SourceOption = { id: number; name: string };
+type Pagination = { page: number; perPage: number; total: number; lastPage: number };
+type EventPageProps = {
+    events: SecurityEvent[];
+    sources: SourceOption[];
+    filters: Filters;
+    pagination: Pagination;
+    selectedEvent: SecurityEvent | null;
+    workspace?: { timezone: string };
 };
 
-export function Events({
-    events = { data: [], total: 0, current_page: 1, last_page: 1, links: [] },
-    sources = [],
-    event_types = [],
-    filters = {},
-}: Props) {
-    const [query, setQuery] = useState(filters.q ?? '');
-    const [selected, setSelected] = useState<EventRecord | null>(null);
-    const [detail, setDetail] = useState<EventDetail | null>(null);
-    const [detailState, setDetailState] = useState<'loading' | 'ready' | 'error'>('loading');
-    const [loading, setLoading] = useState(false);
+const categories = ['Authentication', 'Network', 'Application', 'System', 'Access Control'];
+const severities: Severity[] = ['Critical', 'High', 'Medium', 'Low', 'Informational'];
+const all = 'all';
 
-    useEffect(() => setQuery(filters.q ?? ''), [filters.q]);
-    useEffect(() => {
-        if (!selected) {
-            setDetail(null);
-            return;
-        }
+function exportEvents(events: SecurityEvent[]) {
+    const fields: (keyof SecurityEvent)[] = [
+        'id',
+        'timestamp',
+        'severity',
+        'eventType',
+        'description',
+        'category',
+        'source',
+        'sourceIp',
+        'outcome',
+    ];
+    const csv = [
+        fields.join(','),
+        ...events.map((event) => fields.map((field) => JSON.stringify(event[field] ?? '')).join(',')),
+    ].join('\r\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = 'sentinel-security-events.csv';
+    anchor.click();
+    URL.revokeObjectURL(url);
+}
 
-        const controller = new AbortController();
-        setDetail(null);
-        setDetailState('loading');
-        fetch(`/events/${selected.id}`, {
-            headers: { Accept: 'application/json' },
-            signal: controller.signal,
-        })
-            .then((response) => {
-                if (!response.ok) throw new Error('Event details could not be loaded.');
-                return response.json() as Promise<EventDetail>;
-            })
-            .then((event) => {
-                setDetail(event);
-                setDetailState('ready');
-            })
-            .catch((error: unknown) => {
-                if (error instanceof DOMException && error.name === 'AbortError') return;
-                setDetailState('error');
-            });
-
-        return () => controller.abort();
-    }, [selected]);
-    useEffect(() => {
-        const timeout = window.setTimeout(() => {
-            if (query !== (filters.q ?? '')) visit({ q: query || undefined });
-        }, 300);
-        return () => window.clearTimeout(timeout);
-    }, [query]);
-
-    function visit(changes: Record<string, string | number | undefined>) {
-        const next = {
-            q: filters.q || undefined,
-            severity: filters.severity || undefined,
-            source_id: filters.source_id || undefined,
-            event_type: filters.event_type || undefined,
-            from: filters.from || undefined,
-            to: filters.to || undefined,
-            sort: filters.sort || undefined,
-            direction: filters.direction || undefined,
-            ...changes,
-            page: undefined,
-        };
-        setLoading(true);
-        router.get('/events', next, {
-            preserveState: true,
-            preserveScroll: true,
-            onFinish: () => setLoading(false),
-        });
-    }
-
-    const selectOptions = (items: { value: string; label: string }[]) => items;
-    const currentSort = filters.sort ?? 'received_at';
-    const sortControl = (label: string, key: string) => (
-        <button
-            className="inline-flex items-center gap-1"
-            onClick={() =>
-                visit({
-                    sort: key,
-                    direction: currentSort === key && filters.direction !== 'asc' ? 'asc' : 'desc',
-                })
-            }
+function EventDrawer({
+    event,
+    onClose,
+    timeZone,
+}: {
+    event: SecurityEvent | null;
+    onClose: () => void;
+    timeZone: string;
+}) {
+    return (
+        <DetailSheet
+            open={event !== null}
+            onOpenChange={(open) => {
+                if (!open) onClose();
+            }}
+            title={event?.eventType ?? 'Event details'}
+            description={event ? `${event.id} · ${formatDateTime(event.timestamp, timeZone)}` : 'Security event details'}
         >
+            {event ? (
+                <div className="space-y-5">
+                    <div className="flex gap-2">
+                        <SeverityBadge severity={event.severity} />
+                        <StatusBadge value={event.outcome} />
+                    </div>
+                    <p className="text-sm leading-6 text-muted-foreground">{event.description}</p>
+                    <dl className="divide-y divide-border">
+                        <DetailRow label="Event ID">{event.id}</DetailRow>
+                        <DetailRow label="Received">{formatDateTime(event.timestamp, timeZone)}</DetailRow>
+                        <DetailRow label="Category">{event.category}</DetailRow>
+                        <DetailRow label="Source">{event.source}</DetailRow>
+                        <DetailRow label="Source IP">
+                            <span className="font-mono text-xs">{event.sourceIp}</span>
+                        </DetailRow>
+                        <DetailRow label="Actor">{event.actor}</DetailRow>
+                        <DetailRow label="Outcome">{event.outcome}</DetailRow>
+                    </dl>
+                    <section>
+                        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                            Raw event payload
+                        </h3>
+                        <pre className="max-h-96 overflow-auto rounded-sm border border-border bg-muted/50 p-3 font-mono text-[11px] leading-5">
+                            {JSON.stringify(event.rawPayload, null, 2)}
+                        </pre>
+                    </section>
+                </div>
+            ) : null}
+        </DetailSheet>
+    );
+}
+
+function queryParams(filters: Filters) {
+    return {
+        search: filters.search || undefined,
+        severity: filters.severity || undefined,
+        source_id: filters.sourceId || undefined,
+        event_type: filters.eventType || undefined,
+        category: filters.category || undefined,
+        from: filters.from ? new Date(filters.from).toISOString() : undefined,
+        to: filters.to ? new Date(filters.to).toISOString() : undefined,
+        page: filters.page,
+        sort: filters.sort,
+        direction: filters.direction,
+    };
+}
+
+function dateInputValue(value: string) {
+    if (!value) return '';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+    const pad = (part: number) => String(part).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function formFilters(filters: Filters): Filters {
+    return { ...filters, from: dateInputValue(filters.from), to: dateInputValue(filters.to) };
+}
+
+export function Events() {
+    const { events, sources, filters, pagination, selectedEvent, workspace } = usePage<EventPageProps>().props;
+    const timeZone = workspace?.timezone ?? 'UTC';
+    const [draft, setDraft] = useState(formFilters(filters));
+
+    useEffect(() => setDraft(formFilters(filters)), [filters]);
+
+    const visit = (next: Filters, includeEvent?: number) => {
+        router.get(
+            '/events',
+            { ...queryParams(next), event: includeEvent },
+            { preserveState: true, preserveScroll: true, replace: true },
+        );
+    };
+    const setFilter = (key: keyof Filters, value: string) =>
+        setDraft((current) => ({ ...current, [key]: value, page: 1 }));
+    const selectEvent = (event: SecurityEvent) => {
+        const databaseId = (event as SecurityEvent & { databaseId: number }).databaseId;
+        visit(filters, databaseId);
+    };
+    const closeDrawer = () => visit(filters);
+    const sortBy = (sort: string) => {
+        const direction = filters.sort === sort && filters.direction === 'desc' ? 'asc' : 'desc';
+        visit({ ...filters, sort, direction, page: 1 });
+    };
+    const sortButton = (label: string, key: string) => (
+        <Button variant="ghost" size="sm" className="h-7 px-1.5 text-[11px]" onClick={() => sortBy(key)}>
             {label}
-            {currentSort === key ? (
+            {filters.sort === key ? (
                 filters.direction === 'asc' ? (
                     <ArrowUp className="size-3" />
                 ) : (
                     <ArrowDown className="size-3" />
                 )
             ) : null}
-        </button>
+        </Button>
     );
-    const exportCurrentPage = () => {
-        const columns = ['event_id', 'received_at', 'severity', 'event_type', 'message', 'source_name'];
-        const csvCell = (value: string) => {
-            const safe = /^\s*[=+\-@]/.test(value) ? `'${value}` : value;
-            return `"${safe.replaceAll('"', '""')}"`;
-        };
-        const rows = events.data.map((event) =>
-            [event.event_id, event.received_at, event.severity, event.event_type, event.message, event.source_name]
-                .map(csvCell)
-                .join(','),
-        );
-        const blob = new Blob([[columns.map(csvCell).join(','), ...rows].join('\n')], {
-            type: 'text/csv;charset=utf-8',
-        });
-        const url = URL.createObjectURL(blob);
-        const anchor = document.createElement('a');
-        anchor.href = url;
-        anchor.download = 'sentinel-security-events.csv';
-        anchor.click();
-        URL.revokeObjectURL(url);
-    };
 
     return (
         <>
             <PageHeader
                 title="Security events"
-                description="Search and investigate security telemetry received from registered sources."
+                description="Search and investigate telemetry received from registered security sources."
+                actions={
+                    <Button variant="outline" size="sm" onClick={() => exportEvents(events)} disabled={!events.length}>
+                        <Download className="size-3.5" />
+                        Export page
+                    </Button>
+                }
             />
-            <div className="mb-4 flex flex-wrap items-center gap-2 rounded-sm border border-border bg-card p-3">
-                <SearchInput
-                    value={query}
-                    onChange={setQuery}
-                    placeholder="Search ID, type, message, source"
-                    className="w-full sm:max-w-[280px]"
-                />
+            <form
+                className="mb-4 grid gap-2 rounded-sm border border-border bg-card p-3 sm:grid-cols-2 xl:grid-cols-4"
+                onSubmit={(submit) => {
+                    submit.preventDefault();
+                    visit({ ...draft, page: 1 });
+                }}
+            >
+                <div className="flex gap-2 sm:col-span-2">
+                    <Input
+                        value={draft.search}
+                        onChange={(event) => setFilter('search', event.target.value)}
+                        placeholder="Search event, source, message"
+                        aria-label="Search security events"
+                    />
+                    <Button type="submit" size="icon" aria-label="Search">
+                        <Search className="size-4" />
+                    </Button>
+                    <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        aria-label="Reset filters"
+                        onClick={() => {
+                            const reset = {
+                                search: '',
+                                severity: '',
+                                sourceId: '',
+                                eventType: '',
+                                category: '',
+                                from: '',
+                                to: '',
+                                page: 1,
+                                sort: 'received_at',
+                                direction: 'desc',
+                            };
+                            setDraft(reset);
+                            visit(reset);
+                        }}
+                    >
+                        <CircleX className="size-4" />
+                    </Button>
+                </div>
                 <FilterSelect
-                    value={filters.severity ?? 'all'}
-                    onValueChange={(value) => visit({ severity: value === 'all' ? undefined : value })}
-                    options={selectOptions([
-                        { value: 'all', label: 'All severities' },
-                        ...['Critical', 'High', 'Medium', 'Low', 'Informational'].map((value) => ({
-                            value,
-                            label: value,
-                        })),
-                    ])}
+                    value={draft.severity || all}
+                    onValueChange={(value) => {
+                        const next = { ...draft, severity: value === all ? '' : value, page: 1 };
+                        setDraft(next);
+                        visit(next);
+                    }}
+                    options={[
+                        { value: all, label: 'All severities' },
+                        ...severities.map((value) => ({ value, label: value })),
+                    ]}
                     placeholder="Severity"
                 />
                 <FilterSelect
-                    value={filters.source_id?.toString() ?? 'all'}
-                    onValueChange={(value) => visit({ source_id: value === 'all' ? undefined : Number(value) })}
-                    options={selectOptions([
-                        { value: 'all', label: 'All sources' },
-                        ...sources.map((source) => ({ value: String(source.id), label: source.name })),
-                    ])}
-                    placeholder="Source"
+                    value={draft.category || all}
+                    onValueChange={(value) => {
+                        const next = { ...draft, category: value === all ? '' : value, page: 1 };
+                        setDraft(next);
+                        visit(next);
+                    }}
+                    options={[
+                        { value: all, label: 'All categories' },
+                        ...categories.map((value) => ({ value, label: value })),
+                    ]}
+                    placeholder="Category"
                 />
                 <FilterSelect
-                    value={filters.event_type ?? 'all'}
-                    onValueChange={(value) => visit({ event_type: value === 'all' ? undefined : value })}
-                    options={selectOptions([
-                        { value: 'all', label: 'All event types' },
-                        ...event_types.map((value) => ({ value, label: value })),
-                    ])}
-                    placeholder="Event type"
-                />
-                <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                    From{' '}
-                    <input
-                        aria-label="From date"
-                        type="date"
-                        value={filters.from ?? ''}
-                        onChange={(event) => visit({ from: event.target.value || undefined })}
-                        className="h-9 rounded-sm border border-border bg-background px-2 text-foreground"
-                    />
-                </label>
-                <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                    To{' '}
-                    <input
-                        aria-label="To date"
-                        type="date"
-                        value={filters.to ?? ''}
-                        onChange={(event) => visit({ to: event.target.value || undefined })}
-                        className="h-9 rounded-sm border border-border bg-background px-2 text-foreground"
-                    />
-                </label>
-                <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                        setQuery('');
-                        router.get('/events');
+                    value={draft.sourceId || all}
+                    onValueChange={(value) => {
+                        const next = { ...draft, sourceId: value === all ? '' : value, page: 1 };
+                        setDraft(next);
+                        visit(next);
                     }}
-                >
-                    Reset
-                </Button>
-            </div>
-            <div className="overflow-hidden rounded-sm border border-border bg-card">
+                    options={[
+                        { value: all, label: 'All sources' },
+                        ...sources.map((source) => ({ value: String(source.id), label: source.name })),
+                    ]}
+                    placeholder="Source"
+                />
+                <Input
+                    value={draft.eventType}
+                    onChange={(event) => setFilter('eventType', event.target.value)}
+                    placeholder="Event type"
+                    aria-label="Filter by event type"
+                />
+                <label className="grid gap-1 text-xs text-muted-foreground">
+                    From
+                    <Input
+                        type="datetime-local"
+                        value={draft.from}
+                        onChange={(event) => setFilter('from', event.target.value)}
+                        aria-label="Start date and time"
+                    />
+                </label>
+                <label className="grid gap-1 text-xs text-muted-foreground">
+                    To
+                    <Input
+                        type="datetime-local"
+                        value={draft.to}
+                        onChange={(event) => setFilter('to', event.target.value)}
+                        aria-label="End date and time"
+                    />
+                </label>
+            </form>
+
+            <section className="overflow-hidden rounded-sm border border-border bg-card">
                 <div className="flex items-center justify-between border-b border-border px-4 py-3">
                     <div>
                         <p className="text-sm font-semibold">Event stream</p>
-                        <p className="mt-0.5 text-[10px] text-muted-foreground">{events.total} matching records</p>
+                        <p className="mt-0.5 text-[10px] text-muted-foreground">{pagination.total} matching records</p>
                     </div>
-                    <div className="flex items-center gap-3">
-                        {loading ? (
-                            <span role="status" className="text-xs text-muted-foreground">
-                                Loading…
-                            </span>
-                        ) : null}
-                        <Button variant="outline" size="sm" onClick={exportCurrentPage} disabled={!events.data.length}>
-                            <Download className="size-3.5" />
-                            Export page
-                        </Button>
-                    </div>
+                    <span className="text-xs text-muted-foreground">Newest events are shown first</span>
                 </div>
-                {events.data.length ? (
+                {events.length ? (
                     <>
                         <div className="overflow-x-auto">
-                            <Table className="min-w-[850px]">
+                            <Table className="min-w-[960px]">
                                 <TableHeader>
                                     <TableRow>
                                         <TableHead>Event ID</TableHead>
-                                        <TableHead>{sortControl('Received', 'received_at')}</TableHead>
-                                        <TableHead>{sortControl('Severity', 'severity')}</TableHead>
-                                        <TableHead>{sortControl('Event type', 'event_type')}</TableHead>
-                                        <TableHead>Message</TableHead>
-                                        <TableHead>{sortControl('Source', 'source')}</TableHead>
+                                        <TableHead>{sortButton('Timestamp', 'received_at')}</TableHead>
+                                        <TableHead>{sortButton('Severity', 'severity')}</TableHead>
+                                        <TableHead>{sortButton('Event type', 'event_type')}</TableHead>
+                                        <TableHead>Description</TableHead>
+                                        <TableHead>{sortButton('Source', 'source')}</TableHead>
+                                        <TableHead>Outcome</TableHead>
                                     </TableRow>
                                 </TableHeader>
                                 <TableBody>
-                                    {events.data.map((event) => (
+                                    {events.map((event) => (
                                         <TableRow
-                                            key={event.id}
+                                            key={(event as SecurityEvent & { databaseId: number }).databaseId}
                                             className="cursor-pointer"
-                                            onClick={() => setSelected(event)}
+                                            onClick={() => selectEvent(event)}
                                         >
-                                            <TableCell className="font-mono text-xs">{event.event_id}</TableCell>
+                                            <TableCell className="font-mono text-[11px]">{event.id}</TableCell>
                                             <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
-                                                {new Date(event.received_at).toLocaleString()}
+                                                {formatDateTime(event.timestamp, timeZone)}
                                             </TableCell>
                                             <TableCell>
                                                 <SeverityBadge severity={event.severity} />
                                             </TableCell>
-                                            <TableCell className="text-xs">{event.event_type}</TableCell>
+                                            <TableCell className="text-xs font-medium">{event.eventType}</TableCell>
                                             <TableCell className="max-w-[280px] truncate text-xs text-muted-foreground">
-                                                {event.message}
+                                                {event.description}
                                             </TableCell>
-                                            <TableCell className="text-xs">{event.source_name}</TableCell>
+                                            <TableCell className="text-xs">{event.source}</TableCell>
+                                            <TableCell>
+                                                <StatusBadge value={event.outcome} />
+                                            </TableCell>
                                         </TableRow>
                                     ))}
                                 </TableBody>
                             </Table>
                         </div>
-                        <nav
-                            aria-label="Event pages"
-                            className="flex flex-wrap justify-end gap-1 border-t border-border p-3"
-                        >
-                            {events.links.map((link, index) => (
-                                <Link
-                                    key={`${link.label}-${index}`}
-                                    href={link.url ?? '#'}
-                                    preserveState
-                                    preserveScroll
-                                    aria-current={link.active ? 'page' : undefined}
-                                    className={`grid size-8 place-items-center rounded-sm border border-border text-xs ${link.active ? 'bg-primary text-primary-foreground' : 'text-muted-foreground'} ${link.url ? '' : 'pointer-events-none opacity-40'}`}
+                        <footer className="flex items-center justify-between border-t border-border px-4 py-3">
+                            <span className="text-xs text-muted-foreground">
+                                Showing {(pagination.page - 1) * pagination.perPage + 1}–
+                                {Math.min(pagination.page * pagination.perPage, pagination.total)} of {pagination.total}
+                            </span>
+                            <div className="flex items-center gap-2">
+                                <span className="text-xs">
+                                    Page {pagination.page} of {pagination.lastPage}
+                                </span>
+                                <Button
+                                    variant="outline"
+                                    size="icon"
+                                    aria-label="Previous page"
+                                    disabled={pagination.page <= 1}
+                                    onClick={() => visit({ ...filters, page: pagination.page - 1 })}
                                 >
-                                    {link.label.includes('Previous') ? (
-                                        <ChevronLeft className="size-4" />
-                                    ) : link.label.includes('Next') ? (
-                                        <ChevronRight className="size-4" />
-                                    ) : (
-                                        link.label.replaceAll('&laquo;', '').replaceAll('&raquo;', '')
-                                    )}
-                                </Link>
-                            ))}
-                        </nav>
+                                    <ChevronLeft className="size-4" />
+                                </Button>
+                                <Button
+                                    variant="outline"
+                                    size="icon"
+                                    aria-label="Next page"
+                                    disabled={pagination.page >= pagination.lastPage}
+                                    onClick={() => visit({ ...filters, page: pagination.page + 1 })}
+                                >
+                                    <ChevronRight className="size-4" />
+                                </Button>
+                            </div>
+                        </footer>
                     </>
                 ) : (
-                    <EmptyState
-                        title="No events found"
-                        description="No stored security events match the current search and filters."
-                    />
+                    <EmptyState title="No security events found" description="Try adjusting the search or filters." />
                 )}
-            </div>
-            <DetailSheet
-                open={selected !== null}
-                onOpenChange={(open) => {
-                    if (!open) setSelected(null);
-                }}
-                title={selected?.event_type ?? 'Event details'}
-                description={
-                    selected ? `${selected.event_id} · ${new Date(selected.received_at).toLocaleString()}` : ''
-                }
-            >
-                {selected ? (
-                    <div className="space-y-5">
-                        {detailState === 'loading' ? (
-                            <p role="status" className="text-sm text-muted-foreground">
-                                Loading event details…
-                            </p>
-                        ) : detailState === 'error' || !detail ? (
-                            <p role="alert" className="text-sm text-destructive">
-                                Could not load event details. Close the panel and try again.
-                            </p>
-                        ) : (
-                            <>
-                                <SeverityBadge severity={detail.severity} />
-                                <p className="text-sm leading-6 text-muted-foreground">{detail.message}</p>
-                                <dl className="divide-y divide-border">
-                                    <DetailRow label="Database ID">{detail.id}</DetailRow>
-                                    <DetailRow label="Event ID">{detail.event_id}</DetailRow>
-                                    <DetailRow label="Source">
-                                        {detail.source_name} (#{detail.source_id})
-                                    </DetailRow>
-                                    <DetailRow label="Received">
-                                        {new Date(detail.received_at).toLocaleString()}
-                                    </DetailRow>
-                                </dl>
-                                <section>
-                                    <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                                        Raw payload
-                                    </h3>
-                                    <pre className="max-h-80 overflow-auto rounded-sm border border-border bg-muted/50 p-3 font-mono text-[11px] leading-5">
-                                        {JSON.stringify(detail.payload, null, 2) ?? 'No payload'}
-                                    </pre>
-                                </section>
-                            </>
-                        )}
-                    </div>
-                ) : null}
-            </DetailSheet>
+            </section>
+            <EventDrawer event={selectedEvent} onClose={closeDrawer} timeZone={timeZone} />
         </>
     );
 }

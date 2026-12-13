@@ -1,11 +1,10 @@
 import { useState } from 'react';
-import { Link } from '@inertiajs/react';
+import { Link, router, usePage } from '@inertiajs/react';
 import {
     Area,
     AreaChart,
     CartesianGrid,
     Cell,
-    Line,
     Pie,
     PieChart,
     ResponsiveContainer,
@@ -13,17 +12,15 @@ import {
     XAxis,
     YAxis,
 } from 'recharts';
-import { Activity, AlertTriangle, ArrowUpRight, CircleHelp, Server, ShieldAlert } from 'lucide-react';
+import { Activity, AlertTriangle, CircleHelp, Server, ShieldAlert } from 'lucide-react';
 
 import { Button } from '../../ui/button';
 import { Progress } from '../../ui/progress';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../ui/table';
 import { DetailRow, FilterSelect, MetricCard, PageHeader, Panel, SeverityBadge, StatusBadge } from '../primitives';
 import { DetailSheet } from '../DetailSheet';
-import { categoryDistribution, eventTrends, mockEvents, severityDistribution } from '../../../features/sentinel/data';
 import { formatDateTime, formatNumber, formatTime } from '../../../features/sentinel/format';
-import { useSentinelState } from '../../../features/sentinel/StateProvider';
-import type { SecurityEvent, Severity, TimeRange } from '../../../features/sentinel/types';
+import type { DashboardEvent, Severity, TimeRange } from '../../../features/sentinel/types';
 
 const rangeOptions = [
     { value: '24h', label: 'Last 24 hours' },
@@ -44,14 +41,12 @@ const severityDotStyles: Record<Severity, string> = {
     Low: 'bg-severity-low',
     Informational: 'bg-severity-info',
 };
-const eventTotals: Record<TimeRange, string> = { '24h': '18,420', '7d': '112,840', '30d': '482,190' };
-
 function EventDetail({
     event,
     open,
     onOpenChange,
 }: {
-    event: SecurityEvent | null;
+    event: DashboardEvent | null;
     open: boolean;
     onOpenChange: (open: boolean) => void;
 }) {
@@ -64,43 +59,19 @@ function EventDetail({
         >
             {event ? (
                 <div className="space-y-5">
-                    <div className="flex flex-wrap items-center gap-2">
-                        <SeverityBadge severity={event.severity} />
-                        <StatusBadge value={event.outcome} />
-                    </div>
+                    <SeverityBadge severity={event.severity} />
                     <dl className="divide-y divide-border">
                         <DetailRow label="Event ID">{event.id}</DetailRow>
                         <DetailRow label="Timestamp">{formatDateTime(event.timestamp)}</DetailRow>
-                        <DetailRow label="Category">{event.category}</DetailRow>
                         <DetailRow label="Source">{event.source}</DetailRow>
-                        <DetailRow label="Source IP">
-                            <span className="font-mono text-xs">{event.sourceIp}</span>
-                        </DetailRow>
-                        <DetailRow label="Actor">{event.actor}</DetailRow>
-                        <DetailRow label="Outcome">{event.outcome}</DetailRow>
                         <DetailRow label="Description">{event.description}</DetailRow>
                     </dl>
-                    <section>
-                        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                            Event metadata
-                        </h3>
-                        <div className="grid grid-cols-2 gap-2">
-                            {Object.entries(event.metadata).map(([key, value]) => (
-                                <div key={key} className="rounded-sm border border-border px-3 py-2">
-                                    <p className="text-[10px] text-muted-foreground">{key}</p>
-                                    <p className="mt-1 break-words text-xs font-medium text-foreground">
-                                        {String(value)}
-                                    </p>
-                                </div>
-                            ))}
-                        </div>
-                    </section>
                     <section>
                         <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                             Raw event payload
                         </h3>
                         <pre className="max-h-72 overflow-auto rounded-sm border border-border bg-muted/50 p-3 font-mono text-[11px] leading-5 text-foreground">
-                            {JSON.stringify(event.rawPayload, null, 2)}
+                            {JSON.stringify(event.rawPayload ?? {}, null, 2)}
                         </pre>
                     </section>
                 </div>
@@ -110,91 +81,136 @@ function EventDetail({
 }
 
 export function Overview() {
-    const [range, setRange] = useState<TimeRange>('24h');
-    const [selectedEvent, setSelectedEvent] = useState<SecurityEvent | null>(null);
-    const { alerts, incidents, sources } = useSentinelState();
-    const unresolvedPriority = alerts.filter(
-        (alert) => alert.status !== 'Resolved' && (alert.severity === 'Critical' || alert.severity === 'High'),
-    ).length;
-    const activeIncidents = incidents.filter((incident) => incident.status !== 'Resolved').length;
-    const activeSources = sources.filter((source) => source.status !== 'Offline').length;
-    const recentAlerts = alerts.filter((alert) => alert.status !== 'Resolved').slice(0, 4);
-    const trend = eventTrends[range];
+    const {
+        range,
+        metrics,
+        trend,
+        severityDistribution,
+        categoryDistribution,
+        recentEvents,
+        recentAlerts,
+        sourceHealth,
+    } = usePage<{
+        range: TimeRange;
+        metrics: {
+            totalEvents: number;
+            eventsToday: number;
+            criticalEvents: number;
+            highEvents: number;
+            openAlerts: number;
+            criticalAlerts: number;
+            activeIncidents: number;
+            registeredSources: number;
+            healthySources: number;
+            warningSources: number;
+            offlineSources: number;
+        };
+        trend: { label: string; events: number }[];
+        severityDistribution: { name: string; value: number }[];
+        categoryDistribution: { name: string; value: number; percentage: number }[];
+        recentEvents: DashboardEvent[];
+        recentAlerts: {
+            id: string;
+            title: string;
+            severity: Severity;
+            status: string;
+            lastSeen: string;
+            source: string;
+        }[];
+        sourceHealth: { id: string; name: string; status: 'Healthy' | 'Warning' | 'Offline' }[];
+    }>().props;
+    const [selectedEvent, setSelectedEvent] = useState<DashboardEvent | null>(null);
 
     return (
         <>
             <PageHeader
                 title="Operational overview"
-                description="A live-style view of security activity across this simulated workspace."
+                description="Security activity and monitoring health from persisted PostgreSQL records."
                 actions={
-                    <>
-                        <span className="hidden items-center gap-1.5 rounded-sm border border-border bg-card px-2 py-1 text-[10px] font-semibold tracking-wide text-muted-foreground sm:inline-flex">
-                            <span className="size-1.5 rounded-full bg-status-warning" />
-                            DEMO DATA
-                        </span>
-                        <FilterSelect
-                            value={range}
-                            onValueChange={(value) => setRange(value as TimeRange)}
-                            options={rangeOptions}
-                            placeholder="Time range"
-                            ariaLabel="Overview time range"
-                            className="w-[150px]"
-                        />
-                    </>
+                    <FilterSelect
+                        value={range}
+                        onValueChange={(value) =>
+                            router.get(
+                                '/',
+                                { range: value },
+                                { preserveState: true, preserveScroll: true, replace: true },
+                            )
+                        }
+                        options={rangeOptions}
+                        placeholder="Time range"
+                        ariaLabel="Overview time range"
+                        className="w-[150px]"
+                    />
                 }
             />
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
                 <MetricCard
                     label="Total events"
-                    value={eventTotals[range]}
-                    note={
-                        <span
-                            aria-label="12.8 percent above the previous period"
-                            className="inline-flex items-center gap-1 text-status-positive"
-                        >
-                            <ArrowUpRight className="size-3" />
-                            12.8% vs prior
-                        </span>
-                    }
+                    value={formatNumber(metrics.totalEvents)}
+                    note={`in selected ${range} period`}
                     icon={Activity}
                     tone="neutral"
                 />
                 <MetricCard
-                    label="Critical alerts"
-                    value={String(unresolvedPriority)}
-                    note="unresolved high + critical"
+                    label="Events today"
+                    value={formatNumber(metrics.eventsToday)}
+                    note="since local database day start"
+                    icon={Activity}
+                    tone="neutral"
+                />
+                <MetricCard
+                    label="Critical events"
+                    value={formatNumber(metrics.criticalEvents)}
+                    note={`plus ${formatNumber(metrics.highEvents)} high in range`}
+                    icon={ShieldAlert}
+                    tone="critical"
+                />
+                <MetricCard
+                    label="Open alerts"
+                    value={formatNumber(metrics.openAlerts)}
+                    note={`${formatNumber(metrics.criticalAlerts)} critical`}
                     icon={ShieldAlert}
                     tone="critical"
                 />
                 <MetricCard
                     label="Active incidents"
-                    value={String(activeIncidents)}
+                    value={formatNumber(metrics.activeIncidents)}
                     note="open or in progress"
                     icon={AlertTriangle}
                     tone="warning"
                 />
                 <MetricCard
-                    label="Monitored sources"
-                    value={`${activeSources} / ${sources.length}`}
-                    note="connected / registered"
+                    label="Registered sources"
+                    value={formatNumber(metrics.registeredSources)}
+                    note={`${formatNumber(metrics.healthySources)} healthy`}
                     icon={Server}
                     tone="positive"
+                />
+                <MetricCard
+                    label="Warning sources"
+                    value={formatNumber(metrics.warningSources)}
+                    note="last seen 5–60 min ago"
+                    icon={Server}
+                    tone="warning"
+                />
+                <MetricCard
+                    label="Offline sources"
+                    value={formatNumber(metrics.offlineSources)}
+                    note="inactive or unseen for 1+ hour"
+                    icon={Server}
+                    tone="critical"
                 />
             </div>
 
             <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.8fr)_minmax(300px,0.9fr)]">
                 <Panel
                     title="Security events over time"
-                    description="Observed activity compared with the previous period."
+                    description="Persisted event volume by hour or day in the selected range."
                     action={
                         <span className="hidden items-center gap-4 text-[10px] text-muted-foreground sm:flex">
                             <span className="inline-flex items-center gap-1.5">
                                 <span className="size-2 rounded-full bg-chart-1" />
                                 Events
-                            </span>
-                            <span className="inline-flex items-center gap-1.5">
-                                <span className="size-2 rounded-full bg-chart-2" />
-                                Previous period
                             </span>
                         </span>
                     }
@@ -232,19 +248,11 @@ export function Overview() {
                                     fill="url(#events-fill)"
                                     activeDot={{ r: 4 }}
                                 />
-                                <Line
-                                    type="monotone"
-                                    dataKey="baseline"
-                                    stroke="var(--chart-2)"
-                                    strokeWidth={1.5}
-                                    strokeDasharray="4 4"
-                                    dot={false}
-                                />
                             </AreaChart>
                         </ResponsiveContainer>
                     </div>
                 </Panel>
-                <Panel title="Severity distribution" description="Events classified during the selected range.">
+                <Panel title="Severity distribution" description={`Events in the selected ${range} range.`}>
                     <div className="grid grid-cols-[128px_minmax(0,1fr)] items-center gap-3 sm:grid-cols-[144px_minmax(0,1fr)] xl:grid-cols-1">
                         <div className="h-[156px] w-full xl:h-[150px]">
                             <ResponsiveContainer width="100%" height="100%">
@@ -318,12 +326,11 @@ export function Overview() {
                                 <TableRow>
                                     <TableHead>Event</TableHead>
                                     <TableHead>Source</TableHead>
-                                    <TableHead>IP address</TableHead>
                                     <TableHead>Time</TableHead>
                                 </TableRow>
                             </TableHeader>
                             <TableBody>
-                                {mockEvents.slice(0, 5).map((event) => (
+                                {recentEvents.map((event) => (
                                     <TableRow
                                         key={event.id}
                                         className="cursor-pointer"
@@ -342,14 +349,21 @@ export function Overview() {
                                             </button>
                                         </TableCell>
                                         <TableCell className="text-xs text-muted-foreground">{event.source}</TableCell>
-                                        <TableCell className="font-mono text-[10px] text-muted-foreground">
-                                            {event.sourceIp}
-                                        </TableCell>
                                         <TableCell className="text-xs text-muted-foreground">
                                             {formatTime(event.timestamp)}
                                         </TableCell>
                                     </TableRow>
                                 ))}
+                                {recentEvents.length === 0 ? (
+                                    <TableRow>
+                                        <TableCell
+                                            colSpan={3}
+                                            className="py-8 text-center text-xs text-muted-foreground"
+                                        >
+                                            No security events have been ingested yet.
+                                        </TableCell>
+                                    </TableRow>
+                                ) : null}
                             </TableBody>
                         </Table>
                     </div>
@@ -383,6 +397,7 @@ export function Overview() {
                                     <p className="mt-1 truncate text-[10px] text-muted-foreground">
                                         {alert.source} · {alert.status}
                                     </p>
+                                    <StatusBadge value={alert.status} />
                                 </Link>
                             ))}
                             {recentAlerts.length === 0 ? (
@@ -392,7 +407,7 @@ export function Overview() {
                     </Panel>
                     <Panel
                         title="Source health"
-                        description={`${sources.length} registered sources`}
+                        description={`${formatNumber(metrics.registeredSources)} registered sources`}
                         action={
                             <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" asChild>
                                 <Link href="/sources">Manage</Link>
@@ -400,7 +415,7 @@ export function Overview() {
                         }
                     >
                         <div className="space-y-2.5">
-                            {sources.slice(0, 4).map((source) => (
+                            {sourceHealth.map((source) => (
                                 <div key={source.id} className="flex items-center justify-between gap-2">
                                     <div className="flex min-w-0 items-center gap-2">
                                         <span
@@ -411,6 +426,9 @@ export function Overview() {
                                     <span className="text-[10px] text-muted-foreground">{source.status}</span>
                                 </div>
                             ))}
+                            {sourceHealth.length === 0 ? (
+                                <p className="text-xs text-muted-foreground">No registered sources.</p>
+                            ) : null}
                         </div>
                     </Panel>
                 </div>
@@ -424,7 +442,7 @@ export function Overview() {
             />
             <p className="mt-5 flex items-center gap-1.5 text-[10px] text-muted-foreground">
                 <CircleHelp className="size-3" />
-                All activity and infrastructure shown here are fictional demonstration records.
+                Event categories are inferred from event-type prefixes; source health uses last-seen thresholds.
             </p>
         </>
     );

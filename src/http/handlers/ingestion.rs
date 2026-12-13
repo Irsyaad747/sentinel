@@ -4,6 +4,7 @@ use laravel::rate_limit::{self, Limit};
 use serde_json::{Value, json};
 
 use crate::actions::source_tokens::parse_source_token;
+use crate::jobs::ProcessSecurityEvent;
 
 // =========================================================
 // EVENT INPUT
@@ -134,7 +135,7 @@ pub async fn store(request: Request) -> laravel::Result<Json<Value>> {
     // 8. Persist event atomically
     // -----------------------------------------------------
 
-    let (source_id, inserted_new) = db::transaction(async |tx| {
+    let (source_id, security_event_id, inserted_new) = db::transaction(async |tx| {
         // Recheck authorization while holding shared row locks.
         // This prevents a concurrent token revocation or source
         // deactivation from racing with event persistence.
@@ -199,6 +200,18 @@ pub async fn store(request: Request) -> laravel::Result<Json<Value>> {
         .await?;
 
         let inserted_new = inserted.is_some();
+        let security_event_id = match inserted {
+            Some(row) => row.try_get("id")?,
+            None => db::query!(
+                tx,
+                "SELECT id FROM security_events
+                 WHERE source_id = {source_id} AND event_id = {event_id}"
+            )
+            .select_one()
+            .await?
+            .ok_or_else(|| laravel::Error::from(std::io::Error::other("Duplicate event disappeared")))?
+            .try_get("id")?,
+        };
 
         let total_increment: i64 = if inserted_new { 1 } else { 0 };
 
@@ -227,9 +240,11 @@ pub async fn store(request: Request) -> laravel::Result<Json<Value>> {
         .update()
         .await?;
 
-        Ok((source_id, inserted_new))
+        Ok((source_id, security_event_id, inserted_new))
     })
     .await?;
+
+    ProcessSecurityEvent { security_event_id }.dispatch().await?;
 
     // -----------------------------------------------------
     // 9. API response

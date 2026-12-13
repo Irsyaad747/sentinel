@@ -5,6 +5,7 @@ use laravel::prelude::*;
 use laravel::rate_limit::{self, Limit};
 use laravel::validation::{ValidRequest, invalid};
 
+use crate::actions::audit;
 use crate::models::User;
 
 // Login form validation
@@ -53,6 +54,7 @@ pub async fn login(auth: Auth<User>, form: ValidRequest<Login>) -> laravel::Resu
     }
 
     auth.login(&user).remember(form.remember).await?;
+    audit::record_event(Some(user.id as i64), "auth.login", "user", Some(user.id as i64), None).await?;
 
     rate_limit::clear(&key).await?;
 
@@ -61,7 +63,12 @@ pub async fn login(auth: Auth<User>, form: ValidRequest<Login>) -> laravel::Resu
 
 // Logout
 
-pub async fn logout(auth: Auth<User>, inertia: Inertia) -> laravel::Result<Redirect> {
+pub async fn logout(
+    auth: Auth<User>,
+    inertia: Inertia,
+    Authenticated(user): Authenticated<User>,
+) -> laravel::Result<Redirect> {
+    audit::record_event(Some(user.id as i64), "auth.logout", "user", Some(user.id as i64), None).await?;
     auth.logout().await?;
 
     inertia.clear_history();

@@ -13,6 +13,7 @@ export type SourceType =
 
 export interface SecurityEvent {
     id: string;
+    databaseId?: number;
     timestamp: string;
     severity: Severity;
     eventType: string;
@@ -22,8 +23,19 @@ export interface SecurityEvent {
     sourceIp: string;
     outcome: EventOutcome;
     actor: string;
-    metadata: Record<string, string | number | boolean>;
+    metadata: Record<string, unknown>;
     rawPayload: Record<string, unknown>;
+}
+
+export interface DashboardEvent {
+    id: string;
+    databaseId: number;
+    timestamp: string;
+    severity: Severity;
+    eventType: string;
+    description: string;
+    source: string;
+    rawPayload: Record<string, unknown> | null;
 }
 
 export interface DetectionRule {
@@ -57,21 +69,24 @@ export interface IncidentActivity {
     timestamp: string;
     actor: string;
     action: string;
+    note?: string | null;
 }
 
 export interface IncidentRecord {
     id: string;
+    databaseId?: number;
     title: string;
     summary: string;
     severity: Severity;
     status: IncidentStatus;
     assignedAnalyst: string;
+    assignedAnalystId?: number | null;
     createdAt: string;
     updatedAt: string;
     relatedAlertIds: string[];
     activities: IncidentActivity[];
     notes: string[];
-    evidence: string[];
+    evidence?: string[];
 }
 
 export interface MonitoredSource {
@@ -92,12 +107,14 @@ export interface MonitoredSource {
 
 export interface AuditEntry {
     id: string;
+    databaseId: number;
     timestamp: string;
     actor: string;
     action: string;
     resource: string;
     ipAddress: string;
     summary: string;
+    metadata: Record<string, unknown> | null;
 }
 
 export interface TrendPoint {

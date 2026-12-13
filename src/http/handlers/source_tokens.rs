@@ -2,6 +2,7 @@ use laravel::db;
 use laravel::inertia;
 use laravel::prelude::*;
 
+use crate::actions::audit;
 use crate::actions::source_tokens::generate_source_token;
 use crate::models::{Source, User};
 use crate::policies::SentinelPolicy;
@@ -53,7 +54,15 @@ pub async fn store(source: Source, Authenticated(user): Authenticated<User>) -> 
         .insert()
         .await?;
 
-        Ok(())
+        audit::record(
+            tx,
+            Some(created_by),
+            "source.token_rotated",
+            "source",
+            Some(source_id),
+            None,
+        )
+        .await
     })
     .await?;
 
@@ -73,6 +82,7 @@ pub async fn destroy(source: Source, Authenticated(user): Authenticated<User>) -
     user.authorize(SentinelPolicy::manage_sources, ()).await?;
 
     let source_id = source.id as i64;
+    let actor_id = user.id as i64;
 
     db::transaction(async |tx| {
         db::query!(tx, "SELECT id FROM sources WHERE id = {source_id} FOR UPDATE")
@@ -90,7 +100,15 @@ pub async fn destroy(source: Source, Authenticated(user): Authenticated<User>) -
         .update()
         .await?;
 
-        Ok(())
+        audit::record(
+            tx,
+            Some(actor_id),
+            "source.tokens_revoked",
+            "source",
+            Some(source_id),
+            None,
+        )
+        .await
     })
     .await?;
 

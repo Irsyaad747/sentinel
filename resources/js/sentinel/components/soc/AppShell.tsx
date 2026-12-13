@@ -17,6 +17,7 @@ import {
     Server,
     Settings2,
     Shield,
+    UserRound,
 } from 'lucide-react';
 
 import { Avatar, AvatarFallback } from '../ui/avatar';
@@ -34,8 +35,6 @@ import { Input } from '../ui/input';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet';
 
 import { cn } from '../../lib/utils';
-import { mockEvents } from '../../features/sentinel/data';
-import { useSentinelState } from '../../features/sentinel/StateProvider';
 
 /* =========================================================
    TYPES
@@ -67,6 +66,10 @@ interface SentinelUser {
 
 interface SentinelSharedProps {
     [key: string]: unknown;
+    workspace?: {
+        name: string;
+        timezone: string;
+    };
 
     auth?: {
         user: SentinelUser | null;
@@ -313,6 +316,7 @@ function UserIdentity({ compact = false }: { compact?: boolean }) {
     const page = usePage<SentinelSharedProps>();
 
     const user = page.props.auth?.user;
+    const workspaceName = page.props.workspace?.name ?? 'Sentinel';
 
     const initials = getInitials(user?.name);
     const roleLabel = getRoleLabel(user?.role);
@@ -387,24 +391,13 @@ function GlobalSearch({ open, onOpenChange }: { open: boolean; onOpenChange: (op
         (item) => canAccessPath(item.to, permissions) && item.title.toLowerCase().includes(normalized),
     );
 
-    const eventResults =
-        permissions.viewEvents && normalized.length > 1
-            ? mockEvents
-                  .filter((event) =>
-                      `${event.id} ${event.eventType} ${event.source} ${event.sourceIp}`
-                          .toLowerCase()
-                          .includes(normalized),
-                  )
-                  .slice(0, 3)
-            : [];
-
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogContent className="max-w-xl gap-3 p-4 sm:p-5">
                 <DialogHeader>
                     <DialogTitle>Search Sentinel</DialogTitle>
 
-                    <DialogDescription>Find a workspace section or a simulated security event.</DialogDescription>
+                    <DialogDescription>Find a workspace section.</DialogDescription>
                 </DialogHeader>
 
                 <div className="relative">
@@ -418,8 +411,8 @@ function GlobalSearch({ open, onOpenChange }: { open: boolean; onOpenChange: (op
                         value={query}
                         onChange={(event) => setQuery(event.target.value)}
                         className="pl-9"
-                        placeholder="Search sections, events, or sources"
-                        aria-label="Search sections, events, or sources"
+                        placeholder="Search workspace sections"
+                        aria-label="Search workspace sections"
                     />
                 </div>
 
@@ -440,40 +433,11 @@ function GlobalSearch({ open, onOpenChange }: { open: boolean; onOpenChange: (op
                     ) : (
                         <p className="px-2 py-2 text-xs text-muted-foreground">No matching sections.</p>
                     )}
-
-                    {eventResults.length > 0 && (
-                        <>
-                            <p className="px-2 py-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                                Simulated events
-                            </p>
-
-                            {eventResults.map((event) => (
-                                <Button
-                                    key={event.id}
-                                    variant="ghost"
-                                    className="h-auto w-full justify-start py-2 text-left"
-                                    asChild
-                                >
-                                    <Link href="/events" onClick={() => onOpenChange(false)}>
-                                        <Activity className="size-4 shrink-0" />
-
-                                        <span className="min-w-0">
-                                            <span className="block truncate text-xs">{event.eventType}</span>
-
-                                            <span className="block text-[10px] text-muted-foreground">
-                                                {event.id} · {event.source}
-                                            </span>
-                                        </span>
-                                    </Link>
-                                </Button>
-                            ))}
-                        </>
-                    )}
                 </div>
 
                 <div className="flex items-center gap-1 border-t border-border pt-3 text-[10px] text-muted-foreground">
                     <Command className="size-3" />
-                    Local demo search
+                    Workspace navigation search
                 </div>
             </DialogContent>
         </Dialog>
@@ -501,8 +465,6 @@ function TopBar({
 
     const permissions = page.props.auth?.permissions ?? defaultPermissions;
 
-    const { alerts } = useSentinelState();
-
     const [searchOpen, setSearchOpen] = useState(false);
 
     const pageTitle = titleByPath[pathname] ?? 'Sentinel';
@@ -510,8 +472,6 @@ function TopBar({
     const initials = getInitials(user?.name);
 
     const roleLabel = getRoleLabel(user?.role);
-
-    const activeAlerts = alerts.filter((alert) => alert.status !== 'Resolved').length;
 
     useEffect(() => {
         const handleShortcut = (event: KeyboardEvent) => {
@@ -558,7 +518,7 @@ function TopBar({
                         <p className="truncate text-sm font-semibold text-foreground">{pageTitle}</p>
 
                         <p className="hidden text-[10px] text-muted-foreground sm:block">
-                            Sentinel Workspace
+                            {workspaceName}
                             <span className="px-1">/</span>
                             {pageTitle}
                         </p>
@@ -592,74 +552,26 @@ function TopBar({
                         <Search className="size-4" />
                     </Button>
 
-                    {/* DEMO INDICATOR */}
+                    {/* DATA SOURCE INDICATOR */}
                     <span
-                        aria-label="DEMO DATA"
-                        title="DEMO DATA"
+                        aria-label="POSTGRESQL"
+                        title="PostgreSQL-backed Sentinel workspace"
                         className="inline-flex items-center gap-1 rounded-sm border border-border bg-card px-1.5 py-1 text-[8px] font-semibold tracking-wide text-muted-foreground md:gap-1.5 md:px-2 md:text-[9px]"
                     >
                         <span className="size-1.5 rounded-full bg-status-warning" />
 
-                        <span className="md:hidden">DEMO</span>
+                        <span className="md:hidden">DB</span>
 
-                        <span className="hidden md:inline">DEMO DATA</span>
+                        <span className="hidden md:inline">POSTGRESQL</span>
                     </span>
 
                     {/* NOTIFICATIONS */}
                     {permissions.viewAlerts && (
-                        <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                                <Button variant="ghost" size="icon" className="relative" aria-label="Notifications">
-                                    <Bell className="size-4" />
-
-                                    {activeAlerts > 0 && (
-                                        <span className="absolute right-1.5 top-1.5 size-1.5 rounded-full bg-severity-critical" />
-                                    )}
-                                </Button>
-                            </DropdownMenuTrigger>
-
-                            <DropdownMenuContent align="end" className="w-72">
-                                <DropdownMenuLabel className="flex items-center justify-between">
-                                    <span>Notifications</span>
-
-                                    <span className="text-[10px] font-normal text-muted-foreground">
-                                        {activeAlerts} open
-                                    </span>
-                                </DropdownMenuLabel>
-
-                                <DropdownMenuSeparator />
-
-                                {alerts.length > 0 ? (
-                                    alerts.slice(0, 3).map((alert) => (
-                                        <DropdownMenuItem key={alert.id} asChild>
-                                            <Link href="/alerts">
-                                                <span className="mr-2 size-1.5 shrink-0 rounded-full bg-severity-high" />
-
-                                                <span className="min-w-0">
-                                                    <span className="block truncate text-xs">{alert.title}</span>
-
-                                                    <span className="block text-[10px] text-muted-foreground">
-                                                        {alert.id}
-                                                    </span>
-                                                </span>
-                                            </Link>
-                                        </DropdownMenuItem>
-                                    ))
-                                ) : (
-                                    <p className="px-2 py-3 text-xs text-muted-foreground">
-                                        No notifications available.
-                                    </p>
-                                )}
-
-                                <DropdownMenuSeparator />
-
-                                <DropdownMenuItem asChild>
-                                    <Link href="/alerts" className="text-xs font-medium">
-                                        View alerts
-                                    </Link>
-                                </DropdownMenuItem>
-                            </DropdownMenuContent>
-                        </DropdownMenu>
+                        <Button variant="ghost" size="icon" aria-label="Open alerts" asChild>
+                            <Link href="/alerts">
+                                <Bell className="size-4" />
+                            </Link>
+                        </Button>
                     )}
 
                     {/* USER PROFILE */}
@@ -697,11 +609,18 @@ function TopBar({
 
                             <DropdownMenuSeparator />
 
+                            <DropdownMenuItem asChild>
+                                <Link href="/profile">
+                                    <UserRound className="mr-2 size-4" />
+                                    Your profile
+                                </Link>
+                            </DropdownMenuItem>
+
                             {permissions.manageSettings && (
                                 <DropdownMenuItem asChild>
                                     <Link href="/settings">
                                         <Settings2 className="mr-2 size-4" />
-                                        Profile and settings
+                                        Administration settings
                                     </Link>
                                 </DropdownMenuItem>
                             )}

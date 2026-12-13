@@ -1,27 +1,28 @@
 import { useMemo, useState } from 'react';
+import { usePage } from '@inertiajs/react';
 import { ClipboardCheck, FileClock } from 'lucide-react';
 
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../ui/table';
 import { DetailSheet } from '../DetailSheet';
 import { DetailRow, EmptyState, FilterSelect, PageHeader, SearchInput } from '../primitives';
-import { mockAuditEntries } from '../../../features/sentinel/data';
 import { formatDateTime } from '../../../features/sentinel/format';
 import type { AuditEntry } from '../../../features/sentinel/types';
 
 export function Audit() {
+    const { entries } = usePage<{ entries: AuditEntry[] }>().props;
     const [query, setQuery] = useState('');
     const [actor, setActor] = useState('all');
     const [action, setAction] = useState('all');
     const [timeRange, setTimeRange] = useState('all');
     const [selected, setSelected] = useState<AuditEntry | null>(null);
-    const actors = [...new Set(mockAuditEntries.map((entry) => entry.actor))];
-    const actions = [...new Set(mockAuditEntries.map((entry) => entry.action))];
+    const actors = [...new Set(entries.map((entry) => entry.actor))];
+    const actions = [...new Set(entries.map((entry) => entry.action))];
 
     const visibleEntries = useMemo(() => {
         const term = query.trim().toLowerCase();
-        const now = new Date('2026-12-06T09:00:00Z').getTime();
+        const now = Date.now();
         const windowMs = timeRange === '24h' ? 24 * 60 * 60 * 1000 : 7 * 24 * 60 * 60 * 1000;
-        return mockAuditEntries.filter((entry) => {
+        return entries.filter((entry) => {
             const matchesText =
                 !term ||
                 `${entry.id} ${entry.actor} ${entry.action} ${entry.resource} ${entry.ipAddress} ${entry.summary}`
@@ -34,20 +35,11 @@ export function Audit() {
                 (timeRange === 'all' || new Date(entry.timestamp).getTime() >= now - windowMs)
             );
         });
-    }, [query, actor, action, timeRange]);
+    }, [entries, query, actor, action, timeRange]);
 
     return (
         <>
-            <PageHeader
-                title="Audit logs"
-                description="Review administrator and system actions recorded in the simulated workspace."
-                actions={
-                    <span className="flex items-center gap-1.5 rounded-sm border border-border bg-card px-2 py-1 text-[10px] text-muted-foreground">
-                        <span className="size-1.5 rounded-full bg-status-warning" />
-                        DEMO DATA
-                    </span>
-                }
-            />
+            <PageHeader title="Audit logs" description="Review persisted administrative and investigation actions." />
             <div className="mb-4 flex flex-wrap items-center gap-2 rounded-sm border border-border bg-card p-3">
                 <SearchInput
                     value={query}
@@ -106,7 +98,7 @@ export function Audit() {
                                     <TableHead>Actor</TableHead>
                                     <TableHead>Action</TableHead>
                                     <TableHead>Target resource</TableHead>
-                                    <TableHead>IP address</TableHead>
+                                    <TableHead>Network peer</TableHead>
                                     <TableHead>Action summary</TableHead>
                                 </TableRow>
                             </TableHeader>
@@ -164,7 +156,8 @@ export function Audit() {
                         <div className="flex items-center gap-2 rounded-sm border border-border bg-muted/30 p-3">
                             <ClipboardCheck className="size-4 text-status-positive" />
                             <p className="text-xs text-muted-foreground">
-                                This record is part of the local demonstration activity history.
+                                Audit records are append-only through the application; network peer addresses are not
+                                currently collected.
                             </p>
                         </div>
                         <dl className="divide-y divide-border">
@@ -181,6 +174,11 @@ export function Audit() {
                                 <span className="font-mono text-xs">{selected.ipAddress}</span>
                             </DetailRow>
                             <DetailRow label="Summary">{selected.summary}</DetailRow>
+                            <DetailRow label="Context">
+                                <pre className="max-w-full overflow-auto whitespace-pre-wrap text-xs">
+                                    {JSON.stringify(selected.metadata ?? {}, null, 2)}
+                                </pre>
+                            </DetailRow>
                         </dl>
                     </div>
                 ) : null}

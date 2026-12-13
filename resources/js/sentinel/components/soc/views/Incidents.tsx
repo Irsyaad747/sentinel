@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Link } from '@inertiajs/react';
+import { Link, router, usePage } from '@inertiajs/react';
 import { FileText, Plus, ShieldAlert } from 'lucide-react';
 
 import { Button } from '../../ui/button';
@@ -17,7 +17,6 @@ import {
     StatusBadge,
 } from '../primitives';
 import { formatDateTime } from '../../../features/sentinel/format';
-import { useSentinelState } from '../../../features/sentinel/StateProvider';
 import type { IncidentRecord, IncidentStatus } from '../../../features/sentinel/types';
 
 const incidentStatuses: IncidentStatus[] = ['Open', 'Investigating', 'Contained', 'Resolved'];
@@ -31,7 +30,7 @@ function IncidentDetail({
     open: boolean;
     onOpenChange: (open: boolean) => void;
 }) {
-    const { alerts, analysts, updateIncident, addIncidentNote } = useSentinelState();
+    const { analysts } = usePage<{ analysts: { id: number; name: string }[] }>().props;
     const [note, setNote] = useState('');
     useEffect(() => setNote(''), [incident?.id]);
 
@@ -45,19 +44,12 @@ function IncidentDetail({
             />
         );
 
-    const changeStatus = (status: IncidentStatus) =>
-        updateIncident(incident.id, {
-            status,
-            updatedAt: new Date().toISOString(),
-            activities: [
-                ...incident.activities,
-                { timestamp: new Date().toISOString(), actor: 'Morgan Lee', action: `Status changed to ${status}` },
-            ],
-        });
+    const save = (status: IncidentStatus, assignedTo: number | null) =>
+        router.post(`/incidents/${incident.databaseId}`, { status, assigned_to: assignedTo }, { preserveScroll: true });
     const submitNote = (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
         if (!note.trim()) return;
-        addIncidentNote(incident.id, note.trim());
+        router.post(`/incidents/${incident.databaseId}/notes`, { note: note.trim() }, { preserveScroll: true });
         setNote('');
     };
 
@@ -79,7 +71,7 @@ function IncidentDetail({
                         <p className="text-xs font-medium">Workflow status</p>
                         <FilterSelect
                             value={incident.status}
-                            onValueChange={(value) => changeStatus(value as IncidentStatus)}
+                            onValueChange={(value) => save(value as IncidentStatus, incident.assignedAnalystId ?? null)}
                             options={incidentStatuses.map((value) => ({ value, label: value }))}
                             placeholder="Status"
                             ariaLabel="Update incident status"
@@ -89,16 +81,11 @@ function IncidentDetail({
                     <div className="space-y-2">
                         <p className="text-xs font-medium">Assigned analyst</p>
                         <FilterSelect
-                            value={incident.assignedAnalyst}
-                            onValueChange={(value) =>
-                                updateIncident(incident.id, {
-                                    assignedAnalyst: value,
-                                    updatedAt: new Date().toISOString(),
-                                })
-                            }
+                            value={incident.assignedAnalystId ? String(incident.assignedAnalystId) : 'none'}
+                            onValueChange={(value) => save(incident.status, value === 'none' ? null : Number(value))}
                             options={[
-                                { value: 'Unassigned', label: 'Unassigned' },
-                                ...analysts.map((name) => ({ value: name, label: name })),
+                                { value: 'none', label: 'Unassigned' },
+                                ...analysts.map(({ id, name }) => ({ value: String(id), label: name })),
                             ]}
                             placeholder="Assign analyst"
                             ariaLabel="Assign incident analyst"
@@ -119,14 +106,13 @@ function IncidentDetail({
                     {incident.relatedAlertIds.length ? (
                         <div className="space-y-2">
                             {incident.relatedAlertIds.map((id) => {
-                                const alert = alerts.find((item) => item.id === id);
                                 return (
                                     <Link
                                         key={id}
                                         href="/alerts"
                                         className="flex items-center justify-between gap-2 rounded-sm border border-border px-3 py-2 text-xs hover:bg-accent"
                                     >
-                                        <span className="min-w-0 truncate">{alert?.title ?? id}</span>
+                                        <span className="min-w-0 truncate">{id}</span>
                                         <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
                                             {id}
                                         </span>
@@ -159,15 +145,17 @@ function IncidentDetail({
                         Investigation notes
                     </h3>
                     <div className="space-y-2">
-                        {incident.notes.length ? (
-                            incident.notes.map((item, index) => (
-                                <div
-                                    key={`${incident.id}-note-${index}`}
-                                    className="rounded-sm border border-border bg-muted/30 p-3 text-xs leading-5 text-foreground"
-                                >
-                                    {item}
-                                </div>
-                            ))
+                        {incident.activities.filter((item) => item.note).length ? (
+                            incident.activities
+                                .filter((item) => item.note)
+                                .map((item, index) => (
+                                    <div
+                                        key={`${incident.id}-note-${index}`}
+                                        className="rounded-sm border border-border bg-muted/30 p-3 text-xs leading-5 text-foreground"
+                                    >
+                                        {item.note}
+                                    </div>
+                                ))
                         ) : (
                             <p className="text-xs text-muted-foreground">No notes recorded yet.</p>
                         )}
@@ -194,7 +182,7 @@ function IncidentDetail({
                         Evidence references
                     </h3>
                     <div className="space-y-2">
-                        {incident.evidence.map((item) => (
+                        {(incident.evidence ?? []).map((item) => (
                             <div
                                 key={item}
                                 className="flex items-center gap-2 rounded-sm border border-border px-3 py-2 text-xs"
@@ -211,7 +199,7 @@ function IncidentDetail({
 }
 
 export function Incidents() {
-    const { incidents } = useSentinelState();
+    const { incidents } = usePage<{ incidents: IncidentRecord[] }>().props;
     const [query, setQuery] = useState('');
     const [status, setStatus] = useState('all');
     const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -234,10 +222,19 @@ export function Incidents() {
                 title="Incident management"
                 description="Track investigations, review evidence, and maintain a clear response timeline."
                 actions={
-                    <span className="flex items-center gap-1.5 rounded-sm border border-border bg-card px-2 py-1 text-[10px] text-muted-foreground">
-                        <span className="size-1.5 rounded-full bg-status-warning" />
-                        DEMO DATA
-                    </span>
+                    <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => {
+                            const title = window.prompt('Incident title');
+                            if (!title?.trim()) return;
+                            const description = window.prompt('Investigation summary');
+                            if (!description?.trim()) return;
+                            router.post('/incidents', { title, description, severity: 'Medium', alert_id: null });
+                        }}
+                    >
+                        <Plus className="size-3.5" /> New incident
+                    </Button>
                 }
             />
             <div className="mb-4 grid grid-cols-2 gap-3 xl:grid-cols-4">

@@ -191,6 +191,7 @@ export function FilterSelect({
     placeholder,
     className,
     ariaLabel,
+    disabled,
 }: {
     value: string;
     onValueChange: (value: string) => void;
@@ -198,9 +199,10 @@ export function FilterSelect({
     placeholder: string;
     className?: string;
     ariaLabel?: string;
+    disabled?: boolean;
 }) {
     return (
-        <Select value={value} onValueChange={onValueChange}>
+        <Select value={value} onValueChange={onValueChange} disabled={disabled}>
             <SelectTrigger className={cn('w-full sm:w-[160px]', className)} aria-label={ariaLabel ?? placeholder}>
                 <SelectValue placeholder={placeholder} />
             </SelectTrigger>

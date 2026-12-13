@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
-import { Link, router } from '@inertiajs/react';
-import { AlertTriangle, ChevronRight, ExternalLink, ShieldCheck } from 'lucide-react';
+import { router, usePage } from '@inertiajs/react';
+import { AlertTriangle, ShieldCheck } from 'lucide-react';
 
 import { Button } from '../../ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../ui/table';
@@ -14,18 +14,43 @@ import {
     SeverityBadge,
     StatusBadge,
 } from '../primitives';
-import { formatDateTime } from '../../../features/sentinel/format';
-import { useSentinelState } from '../../../features/sentinel/StateProvider';
+import { formatDateTime, formatNumber } from '../../../features/sentinel/format';
 import type { AlertRecord, AlertStatus, Severity } from '../../../features/sentinel/types';
+
+interface AnalystOption {
+    id: number;
+    name: string;
+}
+
+interface AlertRow extends AlertRecord {
+    databaseId: number;
+    assignedAnalystId: number | null;
+    occurrenceCount: number;
+}
+
+interface AlertsPageProps {
+    [key: string]: unknown;
+    alerts?: AlertRow[];
+    analysts?: AnalystOption[];
+    auth?: {
+        permissions?: {
+            triageAlerts?: boolean;
+        };
+    };
+}
 
 const statuses: AlertStatus[] = ['New', 'Acknowledged', 'Assigned', 'Resolved'];
 const severities: Severity[] = ['Critical', 'High', 'Medium', 'Low', 'Informational'];
 
 export function Alerts() {
-    const { alerts, analysts, updateAlert, createIncidentFromAlert } = useSentinelState();
+    const page = usePage<AlertsPageProps>();
+    const alerts = page.props.alerts ?? [];
+    const analysts = page.props.analysts ?? [];
+    const canTriage = page.props.auth?.permissions?.triageAlerts === true;
     const [query, setQuery] = useState('');
     const [status, setStatus] = useState('all');
     const [severity, setSeverity] = useState('all');
+    const [pendingId, setPendingId] = useState<number | null>(null);
     const [selectedId, setSelectedId] = useState<string | null>(null);
     const selected = alerts.find((alert) => alert.id === selectedId) ?? null;
 
@@ -42,20 +67,35 @@ export function Alerts() {
         );
     }, [alerts, query, status, severity]);
 
-    const setAlertStatus = (alert: AlertRecord, nextStatus: AlertStatus) =>
-        updateAlert(alert.id, { status: nextStatus });
-    const createIncident = (alert: AlertRecord) => {
-        const incidentId = createIncidentFromAlert(alert);
-        setSelectedId(null);
-        router.visit('/incidents');
-        return incidentId;
+    const submitAction = (alert: AlertRow, action: 'acknowledgements' | 'resolutions', data = {}) => {
+        if (!canTriage || pendingId !== null) return;
+        setPendingId(alert.databaseId);
+        router.post(`/alerts/${alert.databaseId}/${action}`, data, {
+            preserveScroll: true,
+            onFinish: () => setPendingId(null),
+        });
+    };
+
+    const assignAlert = (alert: AlertRow, value: string) => {
+        if (!canTriage || pendingId !== null || alert.status === 'Resolved') return;
+        const assignedTo = value === 'unassigned' ? null : Number(value);
+        if (assignedTo !== null && !Number.isSafeInteger(assignedTo)) return;
+        setPendingId(alert.databaseId);
+        router.post(
+            `/alerts/${alert.databaseId}/assignments`,
+            { assigned_to: assignedTo },
+            {
+                preserveScroll: true,
+                onFinish: () => setPendingId(null),
+            },
+        );
     };
 
     return (
         <>
             <PageHeader
                 title="Alert triage"
-                description="Review correlated detections, assign investigation owners, and manage alert state."
+                description="Review detections generated from persisted security events and manage their response state."
             />
             <div className="mb-4 grid grid-cols-2 gap-3 xl:grid-cols-4">
                 {statuses.map((item) => (
@@ -111,25 +151,24 @@ export function Alerts() {
                     <div>
                         <p className="text-sm font-semibold">Alert queue</p>
                         <p className="mt-0.5 text-[10px] text-muted-foreground">
-                            {visibleAlerts.length} matching alerts
+                            {visibleAlerts.length} matching alerts · latest 500
                         </p>
                     </div>
                     <AlertTriangle className="size-4 text-severity-high" />
                 </div>
                 {visibleAlerts.length ? (
                     <div className="overflow-x-auto">
-                        <Table className="min-w-[1130px]">
+                        <Table className="min-w-[1100px]">
                             <TableHeader>
                                 <TableRow>
                                     <TableHead>Alert</TableHead>
                                     <TableHead>Severity</TableHead>
                                     <TableHead>Detection rule</TableHead>
                                     <TableHead>Source</TableHead>
-                                    <TableHead>First seen</TableHead>
+                                    <TableHead>Occurrences</TableHead>
                                     <TableHead>Last seen</TableHead>
                                     <TableHead>Status</TableHead>
                                     <TableHead>Assigned analyst</TableHead>
-                                    <TableHead>Incident</TableHead>
                                 </TableRow>
                             </TableHeader>
                             <TableBody>
@@ -161,8 +200,8 @@ export function Alerts() {
                                             {alert.ruleName}
                                         </TableCell>
                                         <TableCell className="text-xs">{alert.source}</TableCell>
-                                        <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
-                                            {formatDateTime(alert.firstSeen)}
+                                        <TableCell className="tabular-nums text-xs">
+                                            {formatNumber(alert.occurrenceCount)}
                                         </TableCell>
                                         <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
                                             {formatDateTime(alert.lastSeen)}
@@ -173,18 +212,6 @@ export function Alerts() {
                                         <TableCell className="text-xs text-muted-foreground">
                                             {alert.assignedAnalyst}
                                         </TableCell>
-                                        <TableCell>
-                                            {alert.relatedIncidentId ? (
-                                                <Link
-                                                    href="/incidents"
-                                                    className="text-xs font-medium text-foreground underline-offset-4 hover:underline"
-                                                >
-                                                    {alert.relatedIncidentId}
-                                                </Link>
-                                            ) : (
-                                                <span className="text-xs text-muted-foreground">—</span>
-                                            )}
-                                        </TableCell>
                                     </TableRow>
                                 ))}
                             </TableBody>
@@ -192,8 +219,12 @@ export function Alerts() {
                     </div>
                 ) : (
                     <EmptyState
-                        title="No alerts match this view"
-                        description="Try a different filter or search term."
+                        title={alerts.length ? 'No alerts match this view' : 'No alerts to triage'}
+                        description={
+                            alerts.length
+                                ? 'Try a different filter or search term.'
+                                : 'Alerts will appear when enabled detection rules match persisted events.'
+                        }
                     />
                 )}
             </div>
@@ -216,61 +247,56 @@ export function Alerts() {
                             <DetailRow label="Alert ID">{selected.id}</DetailRow>
                             <DetailRow label="Detection rule">{selected.ruleName}</DetailRow>
                             <DetailRow label="Related source">{selected.source}</DetailRow>
+                            <DetailRow label="Occurrences">{formatNumber(selected.occurrenceCount)}</DetailRow>
                             <DetailRow label="First seen">{formatDateTime(selected.firstSeen)}</DetailRow>
                             <DetailRow label="Last seen">{formatDateTime(selected.lastSeen)}</DetailRow>
                             <DetailRow label="Related event">{selected.relatedEventId}</DetailRow>
                         </dl>
-                        <div className="space-y-2">
-                            <label htmlFor="alert-analyst" className="text-xs font-medium">
-                                Assigned analyst
-                            </label>
-                            <FilterSelect
-                                value={selected.assignedAnalyst}
-                                onValueChange={(value) =>
-                                    updateAlert(selected.id, {
-                                        assignedAnalyst: value,
-                                        status: value === 'Unassigned' ? 'New' : 'Assigned',
-                                    })
-                                }
-                                options={[
-                                    { value: 'Unassigned', label: 'Unassigned' },
-                                    ...analysts.map((name) => ({ value: name, label: name })),
-                                ]}
-                                placeholder="Assign analyst"
-                                ariaLabel="Assign alert to analyst"
-                                className="w-full"
-                            />
-                        </div>
-                        <div className="flex flex-wrap gap-2">
-                            {selected.status === 'New' ? (
-                                <Button variant="outline" onClick={() => setAlertStatus(selected, 'Acknowledged')}>
-                                    <ShieldCheck className="size-4" />
-                                    Acknowledge
-                                </Button>
-                            ) : null}
-                            {selected.status !== 'Resolved' ? (
-                                <Button variant="outline" onClick={() => setAlertStatus(selected, 'Resolved')}>
-                                    Resolve alert
-                                </Button>
-                            ) : (
-                                <Button variant="outline" onClick={() => setAlertStatus(selected, 'Acknowledged')}>
-                                    Reopen alert
-                                </Button>
-                            )}
-                        </div>
-                        {selected.relatedIncidentId ? (
-                            <Button variant="secondary" className="w-full" asChild>
-                                <Link href="/incidents">
-                                    View {selected.relatedIncidentId}
-                                    <ExternalLink className="size-3.5" />
-                                </Link>
-                            </Button>
-                        ) : (
-                            <Button className="w-full" onClick={() => createIncident(selected)}>
-                                Create incident
-                                <ChevronRight className="size-4" />
-                            </Button>
-                        )}
+                        {canTriage ? (
+                            <>
+                                <div className="space-y-2">
+                                    <label htmlFor="alert-analyst" className="text-xs font-medium">
+                                        Assigned analyst
+                                    </label>
+                                    <FilterSelect
+                                        value={selected.assignedAnalystId?.toString() ?? 'unassigned'}
+                                        onValueChange={(value) => assignAlert(selected, value)}
+                                        options={[
+                                            { value: 'unassigned', label: 'Unassigned' },
+                                            ...analysts.map((analyst) => ({
+                                                value: analyst.id.toString(),
+                                                label: analyst.name,
+                                            })),
+                                        ]}
+                                        placeholder="Assign analyst"
+                                        ariaLabel="Assign alert to analyst"
+                                        className="w-full"
+                                        disabled={pendingId !== null || selected.status === 'Resolved'}
+                                    />
+                                </div>
+                                <div className="flex flex-wrap gap-2">
+                                    {selected.status === 'New' ? (
+                                        <Button
+                                            variant="outline"
+                                            disabled={pendingId !== null}
+                                            onClick={() => submitAction(selected, 'acknowledgements')}
+                                        >
+                                            <ShieldCheck className="size-4" />
+                                            Acknowledge
+                                        </Button>
+                                    ) : null}
+                                    {selected.status !== 'Resolved' ? (
+                                        <Button
+                                            variant="outline"
+                                            disabled={pendingId !== null}
+                                            onClick={() => submitAction(selected, 'resolutions')}
+                                        >
+                                            Resolve alert
+                                        </Button>
+                                    ) : null}
+                                </div>
+                            </>
+                        ) : null}
                     </div>
                 ) : null}
             </DetailSheet>

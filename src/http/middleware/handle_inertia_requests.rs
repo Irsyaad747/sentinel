@@ -1,4 +1,5 @@
 use laravel::http::Request;
+use laravel::db;
 use laravel::inertia::{self, Props, props};
 use serde_json::json;
 
@@ -10,6 +11,32 @@ pub struct HandleInertiaRequests;
 impl inertia::Middleware for HandleInertiaRequests {
     async fn share(&self, request: &Request) -> laravel::Result<Props> {
         let user: Option<User> = request.user().await?;
+        let settings = db::query!(
+            "SELECT setting_key, setting_value
+             FROM application_settings
+             WHERE setting_key IN ('workspace.name', 'workspace.timezone')"
+        )
+        .select()
+        .await?;
+        let mut workspace_name = "Sentinel".to_owned();
+        let mut timezone = "UTC".to_owned();
+        for setting in settings {
+            let key: String = setting.try_get("setting_key")?;
+            let value: serde_json::Value = setting.try_get("setting_value")?;
+            match key.as_str() {
+                "workspace.name" => {
+                    if let Some(value) = value.as_str() {
+                        workspace_name = value.to_owned();
+                    }
+                }
+                "workspace.timezone" => {
+                    if let Some(value) = value.as_str() {
+                        timezone = value.to_owned();
+                    }
+                }
+                _ => {}
+            }
+        }
 
         let auth = json!({
             "user": user.map(|user| {
@@ -40,6 +67,10 @@ impl inertia::Middleware for HandleInertiaRequests {
 
         Ok(props! {
             name => laravel::config().app.name.clone(),
+            "workspace" => json!({
+                "name": workspace_name,
+                "timezone": timezone,
+            }),
             status => request.session().ok()
                 .and_then(|session| session.get::<String>("status")),
             auth => auth,
